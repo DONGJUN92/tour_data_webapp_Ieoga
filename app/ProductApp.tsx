@@ -2166,6 +2166,22 @@ export function ProductApp() {
   const insightCoverage = useMemo(() => asRecord(insightDetail?.coverage), [insightDetail]);
   const hasExecution = Boolean(activeExecution);
 
+  /* 저장한 일정이 없을 때의 문구. 확인하는 동안 자리를 잡는 데도 같은 것을 쓴다. */
+  const emptyBranch =
+    language === "en"
+      ? {
+          question: "No trip saved yet. You can still search right now.",
+          search: "Answer three questions and search",
+          enter: "Enter my trip first",
+          practice: "Try a practice trip",
+        }
+      : {
+          question: "저장해 둔 일정이 없어도 바로 찾을 수 있어요.",
+          search: "세 번만 답하고 바로 찾기",
+          enter: "일정부터 적을게요",
+          practice: "연습 일정으로 먼저 써 보기",
+        };
+
   return (
     <div
       className={`product-shell ${hasExecution ? "has-active-execution" : ""}`}
@@ -2335,9 +2351,7 @@ export function ProductApp() {
                 data-testid="plan-branch-empty"
               >
                 <span className="plan-branch-question">
-                  {language === "en"
-                    ? "No trip saved yet. You can still search right now."
-                    : "저장해 둔 일정이 없어도 바로 찾을 수 있어요."}
+                  {emptyBranch.question}
                 </span>
                 <div className="plan-branch-choices">
                   <a
@@ -2345,9 +2359,7 @@ export function ProductApp() {
                     className="is-primary"
                     data-testid="plan-branch-flow"
                   >
-                    {language === "en"
-                      ? "Answer three questions and search"
-                      : "세 번만 답하고 바로 찾기"}
+                    {emptyBranch.search}
                   </a>
                   <button
                     type="button"
@@ -2357,9 +2369,7 @@ export function ProductApp() {
                         ?.scrollIntoView({ block: "start" })
                     }
                   >
-                    {language === "en"
-                      ? "Enter my trip first"
-                      : "일정부터 적을게요"}
+                    {emptyBranch.enter}
                   </button>
                   <button
                     type="button"
@@ -2369,39 +2379,51 @@ export function ProductApp() {
                       setGuideOpen(true);
                     }}
                   >
-                    {language === "en"
-                      ? "Try a practice trip"
-                      : "연습 일정으로 먼저 써 보기"}
+                    {emptyBranch.practice}
                   </button>
                 </div>
               </div>
             ) : (
-            <div className="plan-branch" role="group" aria-label={language === "en" ? "How to start" : "시작 방법"}>
-              <span className="plan-branch-question">
-                {language === "en"
-                  ? "Do you have a plan saved here?"
-                  : "여기에 저장해 둔 일정이 있나요?"}
-              </span>
-              <div className="plan-branch-choices">
-                <span className="plan-branch-current" aria-current="true">
-                  {language === "en" ? "Yes — edit it below" : "네, 아래에서 고칠게요"}
-                </span>
-                <a href="/flow" data-testid="plan-branch-flow">
+            <div className="plan-branch is-checking" role="group" aria-label={language === "en" ? "How to start" : "시작 방법"}>
+              <div className="plan-branch-layer">
+                <span className="plan-branch-question">
                   {language === "en"
-                    ? "No — answer three questions instead"
-                    : "아니요, 세 번만 답하고 찾을게요"}
-                </a>
+                    ? "Do you have a plan saved here?"
+                    : "여기에 저장해 둔 일정이 있나요?"}
+                </span>
+                <div className="plan-branch-choices">
+                  <span className="plan-branch-current" aria-current="true">
+                    {language === "en" ? "Yes — edit it below" : "네, 아래에서 고칠게요"}
+                  </span>
+                  <a href="/flow" data-testid="plan-branch-flow">
+                    {language === "en"
+                      ? "No — answer three questions instead"
+                      : "아니요, 세 번만 답하고 찾을게요"}
+                  </a>
+                </div>
+              </div>
+              {/* 확인이 끝나면 나올 내용을 보이지 않게 겹쳐 자리를 미리 잡는다. 높이를
+                  숫자로 적으면 폭과 언어가 바뀔 때마다 어긋나 아래 제목이 튄다. */}
+              <div className="plan-branch-layer is-reserving" aria-hidden="true">
+                <span className="plan-branch-question">{emptyBranch.question}</span>
+                <div className="plan-branch-choices">
+                  <span className="plan-branch-reserved">{emptyBranch.search}</span>
+                  <span className="plan-branch-reserved">{emptyBranch.enter}</span>
+                  <span className="plan-branch-reserved">{emptyBranch.practice}</span>
+                </div>
               </div>
             </div>
             )}
 
             {executionState === "loading" && (
-              <div className="execution-loading" role="status">
-                <span className="loading-ring dark" aria-hidden="true" />
+              /* 눈에 보이는 자리를 차지하지 않는다. 160px 상자로 띄웠다 치우면,
+                 진행 중인 여행이 없는 대부분의 방문자가 매번 제목이 위로 튀는
+                 화면을 봤다. 화면낭독기에는 그대로 알린다. */
+              <p className="sr-only" role="status">
                 {language === "en"
                   ? "Checking for an active recovery journey."
                   : "진행 중인 복구 여행을 확인하고 있습니다."}
-              </div>
+              </p>
             )}
             {placeToPlan && (
               <PlanPlacementDialog

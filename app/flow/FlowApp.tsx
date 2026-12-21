@@ -697,7 +697,12 @@ export default function FlowApp() {
     [],
   );
 
+  /* 처음 열 때는 옮기지 않는다. 화면이 준비되기 전에 이미 단추로 옮겨 간 키보드
+     사용자의 포커스를 제목이 빼앗아, 그다음 누른 Enter가 아무 일도 하지 않았다. */
+  const focusedStepRef = useRef(step);
   useEffect(() => {
+    if (focusedStepRef.current === step) return;
+    focusedStepRef.current = step;
     const heading = stepHeadingRef.current;
     if (!heading) return;
     /* 렌더가 끝난 뒤에 옮긴다. 같은 프레임에서 부르면 아직 이전 단계의 노드다. */

@@ -528,10 +528,13 @@ test("getting-started dialog cycles every action and restores focus", async ({ p
   });
   await page.goto("/app", { waitUntil: "domcontentloaded" });
   const trigger = page.getByRole("button", { name: "처음 사용 가이드" });
-  await trigger.click();
-
   const dialog = page.getByRole("dialog", { name: /여행이 끊겼을 때/ });
   const close = dialog.getByRole("button", { name: "사용 가이드 닫기" });
+  /* 화면 코드가 붙기 전에 누른 클릭은 사라진다. 열릴 때까지 다시 누른다. */
+  await expect(async () => {
+    if (!(await dialog.isVisible())) await trigger.click({ timeout: 1_000 });
+    await expect(dialog).toBeVisible({ timeout: 500 });
+  }).toPass();
   const practice = dialog.getByRole("button", { name: /연습 일정 불러오기/ });
   const dismiss = dialog.getByRole("button", { name: "다음에 볼게요" });
   await expect(close).toBeFocused();

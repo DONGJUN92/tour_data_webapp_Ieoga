@@ -132,7 +132,15 @@ test("지도 타일 요청은 사이트 주소를 알리고, 그 밖의 것은 �
   });
 
   await page.goto("/app?view=discover", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "위치 권한 없이 직접 입력" }).click();
+  /* 화면 코드가 붙기 전에 누른 클릭은 사라진다. 바뀔 때까지 다시 누른다. */
+  await expect(async () => {
+    await page
+      .getByRole("button", { name: "위치 권한 없이 직접 입력" })
+      .click({ timeout: 1_000 });
+    await expect(page.getByTestId("manual-picker-keyword")).toBeVisible({
+      timeout: 500,
+    });
+  }).toPass();
   await page.getByTestId("manual-picker-keyword").fill("경복궁");
   await page.getByTestId("manual-picker-search").click();
   await page.getByRole("button", { name: /경복궁/ }).first().click();
@@ -261,7 +269,14 @@ test("역처럼 행정구역 코드가 없는 출발지에서도 코스를 다�
   });
 
   await page.goto("/plan", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "다음", exact: true }).click();
+  await expect(async () => {
+    await page
+      .getByRole("button", { name: "다음", exact: true })
+      .click({ timeout: 1_000 });
+    await expect(page.getByTestId("manual-picker-keyword")).toBeVisible({
+      timeout: 500,
+    });
+  }).toPass();
   await page.getByTestId("manual-picker-keyword").fill("대전역");
   await page.getByTestId("manual-picker-search").click();
   await page.getByRole("button", { name: /대전역/ }).first().click();
@@ -286,4 +301,62 @@ test("처음 온 사람의 첫 화면을 안내 창이 덮지 않는다", async 
   );
   await page.getByTestId("plan-branch-guide").click();
   await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("바로 찾기 화면이 준비되는 순간 키보드 포커스를 빼앗지 않는다", async ({
+  page,
+}) => {
+  /* 준비 표시가 붙는 바로 그 순간 EN에 포커스를 둔다. 제목이 다음 프레임에
+     포커스를 가져가면 Enter가 아무 일도 하지 않는다. */
+  await page.addInitScript(() => {
+    new MutationObserver((_, observer) => {
+      if (document.documentElement?.dataset.flowReady !== "true") return;
+      observer.disconnect();
+      [...document.querySelectorAll("button")]
+        .find((button) => button.textContent?.trim() === "EN")
+        ?.focus();
+    }).observe(document, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ["data-flow-ready"],
+    });
+  });
+  await page.goto("/flow", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("html")).toHaveAttribute("data-flow-ready", "true");
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  const english = page.getByRole("button", { name: "EN", exact: true });
+  await expect(english).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(english).toHaveAttribute("aria-pressed", "true");
+
+  /* 단계가 바뀔 때는 여전히 새 제목으로 옮긴다. */
+  await page.getByRole("button", { name: /rain/i }).first().click();
+  await expect(page.locator("h1")).toBeFocused();
+});
+
+test("첫 화면의 제목이 불러오는 동안 튀지 않는다", async ({ page }) => {
+  /* 확인 중 상자가 떴다 사라지면서 제목이 147px 위로 튀던 문제. */
+  await withoutSavedTrips(page);
+  await page.addInitScript(() => {
+    const state = window as unknown as { __shift: number };
+    state.__shift = 0;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        state.__shift += (entry as unknown as { value: number }).value;
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.goto("/app", { waitUntil: "load" });
+  await expect(page.getByTestId("plan-branch-empty")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __shift: number }).__shift,
+    ),
+  ).toBeLessThan(0.02);
 });

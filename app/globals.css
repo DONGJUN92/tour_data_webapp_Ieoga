@@ -79,16 +79,6 @@
   display: none !important;
 }
 
-.execution-loading {
-  min-height: 160px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  color: var(--muted);
-  font-weight: 800;
-}
-
 .execution-transition-notice {
   width: min(820px, 100%);
   margin: 18px auto -8px;
@@ -7118,6 +7108,34 @@ body .hero-promise {
   border: 1px solid #d7dee6;
   border-radius: 14px;
   background: #fbfcfd;
+}
+
+/* 확인하는 동안의 상자는 확인 뒤에 나올 내용의 자리를 미리 잡는다. 두 층을 같은
+   칸에 겹치므로 어느 폭에서든 더 높은 쪽에 맞는다. */
+.plan-branch.is-checking {
+  display: grid;
+}
+
+.plan-branch-layer {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.plan-branch-layer.is-reserving {
+  visibility: hidden;
+}
+
+.plan-branch-reserved {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 800;
 }
 
 .plan-branch-question {

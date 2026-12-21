@@ -9,7 +9,14 @@ type KakaoDocument = {
   x?: string;
   y?: string;
   place_url?: string;
+  category_name?: string;
+  category_group_code?: string;
 };
+
+export type KakaoPlaceKind =
+  | "transport_hub"
+  | "attraction"
+  | "secondary";
 
 export type KakaoLocalPlace = {
   provider: "kakao_local";
@@ -24,8 +31,40 @@ export type KakaoLocalPlace = {
      phone·place_name·place_url·좌표). 하지만 전화번호는 준다. 공사 응답에
      연락처가 없을 때 이 값이 "직접 확인하세요"를 실행 가능한 안내로 바꾼다. */
   phone?: string;
+  /* 순위를 정할 때만 쓰고 검색 응답에는 싣지 않는다. */
+  kind?: KakaoPlaceKind;
   retention: "ephemeral";
 };
+
+/* 카카오 분류는 `교통,수송 > 기차,철도 > 기차역 > KTX정차역`처럼 온다. 역 안의
+   출구·주차장·정류장까지 역으로 치면 목록이 그것들로 채워지므로 뺀다. */
+const TRANSPORT_HUB = /(기차역|KTX|지하철|전철|공항|터미널)/u;
+const NOT_A_HUB = /(출구|주차|정류장|렌터카|택시|대여|화장실)/u;
+
+function placeKind(item: KakaoDocument): KakaoPlaceKind | undefined {
+  const category = item.category_name ?? "";
+  if (
+    category.startsWith("교통,수송") &&
+    TRANSPORT_HUB.test(category) &&
+    !NOT_A_HUB.test(category) &&
+    !NOT_A_HUB.test(item.place_name ?? "")
+  ) {
+    return "transport_hub";
+  }
+  switch (item.category_group_code) {
+    case "AT4": // 관광명소
+    case "CT1": // 문화시설
+      return "attraction";
+    case "AD5": // 숙박
+    case "MT1": // 대형마트
+    case "CS2": // 편의점
+    case "PK6": // 주차장
+    case "OL7": // 주유소·충전소
+      return "secondary";
+    default:
+      return undefined;
+  }
+}
 
 export function kakaoLocalConfigured(): boolean {
   return Boolean(getRuntimeSecret("KAKAO_REST_API_KEY"));
@@ -96,6 +135,7 @@ export async function searchKakaoLocal(params: {
         sourceLabel: "카카오 로컬",
         externalUrl: item.place_url?.trim() || undefined,
         phone: (item.phone ?? "").trim() || undefined,
+        kind: placeKind(item),
         retention: "ephemeral",
       },
     ];

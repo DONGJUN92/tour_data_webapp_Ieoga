@@ -31,6 +31,7 @@ import {
   optimisticTravelMinutes,
 } from "@/lib/geo";
 import { withParticle } from "@/lib/text/korean";
+import { splitSearchNotes } from "@/lib/text/search-notes";
 import { ALTERNATIVE_TOURISM_CATEGORIES } from "@/lib/kto/category";
 import {
   TRAVEL_MODES,
@@ -132,6 +133,10 @@ const REJECTION_COPY: Record<string, { ko: string; en: string }> = {
   EVENT_NOT_RUNNING: {
     ko: "조회 기준 날짜에 열리지 않는 행사",
     en: "Not running on the selected date",
+  },
+  VISITORS_NOT_ADMITTED: {
+    ko: "외부 방문객은 이용할 수 없는 곳",
+    en: "Not open to outside visitors",
   },
   OPERATING_STATUS_UNCONFIRMED: {
     ko: "체류 시간 전체의 운영 여부가 확인되지 않음",
@@ -263,7 +268,15 @@ function counterfactualGuidance(
     : relaxation.description || "표시된 조건을 조정해 다시 찾아보세요.";
 }
 
+/* 1km가 넘는 거리를 `2881m`로 적으면 자릿수를 세어야 읽힌다. */
+function distanceLabel(meters: number): string {
+  return meters < 1_000
+    ? `${Math.round(meters)}m`
+    : `${(meters / 1_000).toFixed(1)}km`;
+}
+
 function minutesLabel(language: Language, minutes: number): string {
+  if (minutes < 60) return tr(language, `${minutes}분`, `${minutes}m`);
   if (minutes % 60 === 0) {
     return tr(language, `${minutes / 60}시간`, `${minutes / 60}h`);
   }
@@ -372,6 +385,7 @@ export default function DiscoverWindowPanel({
   /* 조정안을 한 번 누르면 입력을 바꾸고 **바로 다시 찾는다.** 그 재조회는
      사용자가 버튼을 누른 것과 같은 경로를 타야 하므로 폼을 직접 제출한다. */
   const formRef = useRef<HTMLFormElement>(null);
+  const resultsRef = useRef<HTMLElement>(null);
 
   const previewReferenceTime = resolveReferenceTime(
     referenceTimeMode,
@@ -587,6 +601,18 @@ export default function DiscoverWindowPanel({
     }
   }
 
+  /* 부드럽게 옮길지는 전역 CSS(`scroll-behavior`)가 정한다 — 움직임 줄이기를 켠
+     사용자에게는 거기서 이미 꺼져 있다. 다음 틱에 옮기는 까닭은 새 상태가 화면에
+     그려진 뒤의 위치를 써야 하기 때문이다. */
+  function revealResults({ focus = false }: { focus?: boolean } = {}) {
+    window.setTimeout(() => {
+      const target = resultsRef.current;
+      if (!target) return;
+      target.scrollIntoView({ block: "start" });
+      if (focus) target.focus({ preventScroll: true });
+    }, 40);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -661,6 +687,10 @@ export default function DiscoverWindowPanel({
     setState("loading");
     setResult(null);
     const requestGeneration = ++submitGenerationRef.current;
+    /* 결과 칸은 긴 입력 양식 아래에 있다. 화면을 그대로 두면 단추를 누른 자리에서는
+       아무 일도 일어나지 않은 것처럼 보이고, 결과가 나와도 스크롤해야 알 수 있다.
+       찾는 동안의 안내부터 보이도록 누르는 즉시 옮긴다. */
+    revealResults();
     try {
       const requestDepartureAtIso = requestReferenceTime.iso;
       const requestWindowEndIso = new Date(
@@ -785,6 +815,7 @@ export default function DiscoverWindowPanel({
             | undefined) ?? undefined,
       });
       setState("success");
+      revealResults({ focus: true });
     } catch (submitError) {
       if (requestGeneration !== submitGenerationRef.current) return;
       setState("error");
@@ -1340,7 +1371,13 @@ export default function DiscoverWindowPanel({
         </p>
       </form>
 
-      <section className={styles.results2} aria-live="polite">
+      <section
+        ref={resultsRef}
+        tabIndex={-1}
+        className={styles.results2}
+        aria-live="polite"
+        aria-label={tr(language, "다녀올 수 있는 곳", "What fits")}
+      >
         <span className={styles.step}>
           {tr(language, "다녀올 수 있는 곳", "What fits")}
         </span>
@@ -1444,19 +1481,13 @@ function AlternativeTiers({
                   <span>
                     <strong>{entry.title}</strong>
                     {typeof entry.distanceMeters === "number" && (
-                      <small>
-                        {tr(
-                          language,
-                          ` · ${Math.round(entry.distanceMeters)}m`,
-                          ` · ${Math.round(entry.distanceMeters)}m`,
-                        )}
-                      </small>
+                      <small>{` · ${distanceLabel(entry.distanceMeters)}`}</small>
                     )}
-                    <small>
+                    <small className={styles.reasonLine}>
                       {sanitizeTravelerText(entry.reason, language)}
                     </small>
                     {entry.verificationDepth === "pre_filter" && (
-                      <small className={styles.detailNote}>
+                      <small className={styles.reasonLine}>
                         {tr(
                           language,
                           "실제 경로는 조회하지 않고 직선거리로만 판단한 곳입니다.",
@@ -1504,9 +1535,11 @@ function AlternativeTiers({
                 <span>
                   <strong>{entry.title}</strong>
                   {typeof entry.distanceMeters === "number" && (
-                    <small>{` · ${Math.round(entry.distanceMeters)}m`}</small>
+                    <small>{` · ${distanceLabel(entry.distanceMeters)}`}</small>
                   )}
-                  <small>{sanitizeTravelerText(entry.reason, language)}</small>
+                  <small className={styles.reasonLine}>
+                    {sanitizeTravelerText(entry.reason, language)}
+                  </small>
                 </span>
               </li>
             ))}
@@ -1698,6 +1731,8 @@ function DiscoverResults({
     );
   }
 
+  const notes = splitSearchNotes(result.warnings);
+
   return (
     <>
       {referenceTimeNotice}
@@ -1865,11 +1900,21 @@ function DiscoverResults({
         alternatives={result.alternatives}
         onApplyRemedy={onApplyRemedy}
       />
-      {(result.warnings ?? []).map((warning, index) => (
+      {notes.caution.map((warning, index) => (
         <p key={index} className={styles.warning}>
           {sanitizeTravelerText(warning, language)}
         </p>
       ))}
+      {notes.process.length > 0 && (
+        <details className={styles.searchNotes}>
+          <summary>{tr(language, "이렇게 찾았어요", "How we searched")}</summary>
+          {notes.process.map((note, index) => (
+            <p key={index} className={styles.warning}>
+              {sanitizeTravelerText(note, language)}
+            </p>
+          ))}
+        </details>
+      )}
       <SourceLedgerDisclosure
         ledger={result.sourceLedger}
         language={language}
@@ -1990,7 +2035,10 @@ function DiscoverOptionCard({
                 : option.tourismCategory.labelKo}
             </span>
           )}
-          <p>{option.address || "주소 정보 확인 필요"}</p>
+          <p>
+            {option.address ||
+              tr(language, "주소 정보 확인 필요", "Address not provided")}
+          </p>
           <h3>{option.title}</h3>
         </div>
         {typeof option.score === "number" && (
@@ -2035,20 +2083,22 @@ function DiscoverOptionCard({
                 `${window.appliedStayMinutes}분 머물기`,
                 `stay ${window.appliedStayMinutes} min`,
               )}
-              {/* 엔진이 창에 맞추려고 체류를 줄인 경우. 줄인 값만 보여 주면
-                  여행자는 자기가 고른 시간이 그대로 반영된 줄 안다. 요청값과
-                  다르다는 사실을 같은 자리에서 말한다. */}
-              {typeof window.plannedStayMinutes === "number" &&
-                window.appliedStayMinutes < window.plannedStayMinutes && (
-                  <small className={styles.detailNote}>
-                    {tr(
-                      language,
-                      `요청 ${window.plannedStayMinutes}분에서 ${window.plannedStayMinutes - window.appliedStayMinutes}분 줄여 남은 시간에 맞췄습니다`,
-                      `shortened by ${window.plannedStayMinutes - window.appliedStayMinutes} min from the ${window.plannedStayMinutes} you asked for, to fit your window`,
-                    )}
-                  </small>
-                )}
             </strong>
+            {/* 엔진이 창에 맞추려고 체류를 줄인 경우. 줄인 값만 보여 주면
+                여행자는 자기가 고른 시간이 그대로 반영된 줄 안다. 요청값과
+                다르다는 사실을 바로 아랫줄에서 말한다. 값 옆에 붙이면 긴 문장이
+                왼쪽 칸의 폭을 다 가져가 도착 시각이 한 글자씩 세로로 서고,
+                "47분 머물기요청 60분에서"처럼 두 문장이 붙어 읽힌다. */}
+            {typeof window.plannedStayMinutes === "number" &&
+              window.appliedStayMinutes < window.plannedStayMinutes && (
+                <small className={styles.timelineNote}>
+                  {tr(
+                    language,
+                    `요청 ${window.plannedStayMinutes}분에서 ${window.plannedStayMinutes - window.appliedStayMinutes}분 줄여 남은 시간에 맞췄습니다`,
+                    `Shortened by ${window.plannedStayMinutes - window.appliedStayMinutes} min from the ${window.plannedStayMinutes} you asked for, to fit your window`,
+                  )}
+                </small>
+              )}
           </li>
           <li>
             <span>

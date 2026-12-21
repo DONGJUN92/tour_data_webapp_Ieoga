@@ -26,8 +26,6 @@ export type LoadState = "idle" | "loading" | "success" | "error";
 export type LocationMode = "unselected" | "automatic" | "manual";
 export type Language = "ko" | "en";
 
-export const GUIDE_STORAGE_KEY = "ieoga-simulation-guide-seen-v1";
-
 export type JourneyStop = {
   id: string;
   time: string;

@@ -416,7 +416,11 @@ test("하루에 못 담은 지점을 말없이 버리지 않는다", async () =>
      등록된 일정은 3곳이었고, 어디가 왜 빠졌는지는 어디에도 없었다. */
   assert.match(wizard, /\{ entries: PlanEntry\[\]; dropped: number \}/);
   assert.match(wizard, /dropped \+= 1;/);
-  assert.match(wizard, /자정을 넘겨서 빼 두었습니다/);
+  assert.match(wizard, /시작이 밤 9시를 넘겨서 빼 두었습니다/);
+  /* 말만 하지 않고 할 수 있는 일을 준다. 예전 안내는 "시각을 앞당기면 더 담을 수
+     있어요"였는데, 그 화면에는 시각을 고칠 곳도 빠진 지점을 되돌릴 곳도 없었다. */
+  assert.match(wizard, /onClick=\{moveCourseToTomorrow\}/);
+  assert.match(wizard, /const COURSE_LAST_START_MINUTES = 21 \* 60;/);
   /* 오류 자리에 쓰지 않는다 — 붉은 글씨는 못 넘어간다는 뜻으로 읽힌다. */
   assert.match(wizard, /setPlanNote\(/);
   assert.match(wizard, /className=\{styles\.summaryNote\} role="status"/);

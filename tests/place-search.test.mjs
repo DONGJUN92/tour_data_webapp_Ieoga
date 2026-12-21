@@ -124,6 +124,87 @@ test("saved-stop search falls back to a persistable forward geocoder", async () 
   assert.equal(result.places[0].title, "광화문 D타워");
 });
 
+/* 실측(2026-12-21): 화면이 예시로 든 `부산역`을 찾으면 역은 없고 그 이름을 딴
+   식당가와 매장만 나왔다. 공사 목록에 비슷한 이름이 있다는 이유로 보조 검색을
+   건너뛰었기 때문이다. */
+test("a namesake shop never hides the station the traveller asked for", async () => {
+  const originalKakao = process.env.KAKAO_REST_API_KEY;
+  process.env.KAKAO_REST_API_KEY = "kakao-test-key";
+  const kto = (contentid, contenttypeid, title, addr1, mapx, mapy) => ({
+    contentid,
+    contenttypeid,
+    title,
+    addr1,
+    mapx,
+    mapy,
+  });
+  const kakao = (id, place_name, category_name, category_group_code, x, y) => ({
+    id,
+    place_name,
+    category_name,
+    category_group_code,
+    road_address_name: "부산 동구 중앙대로 206",
+    x,
+    y,
+    place_url: `https://place.map.kakao.com/${id}`,
+  });
+  const search = (keyword, official, documents) =>
+    withProviderEnv(
+      async (input) =>
+        new Response(
+          JSON.stringify(
+            String(input).includes("apis.data.go.kr")
+              ? ktoEnvelope(official)
+              : { documents },
+          ),
+          { status: 200 },
+        ),
+      () =>
+        searchPlaces({ keyword, purpose: "current_origin", fallback: "auto" }),
+    );
+  try {
+    const station = await search(
+      "부산역",
+      [
+        kto("1", "39", "부산역 식당가", "부산광역시 동구", "129.0403", "35.1151"),
+        kto("2", "38", "올리브영 부산역점", "부산광역시 동구", "129.0390", "35.1140"),
+      ],
+      [
+        kakao("10", "부산역", "교통,수송 > 기차,철도 > 기차역", "", "129.0415", "35.1152"),
+      ],
+    );
+    assert.equal(station.places[0].title, "부산역");
+    assert.ok(
+      station.places.every((place) => !("kind" in place)),
+      "순위에만 쓰는 값이 응답에 새어 나간다",
+    );
+
+    /* 등록명이 검색어와 다른 공항도 같은 이름을 딴 가게보다 앞선다. */
+    const airport = await search(
+      "김포공항",
+      [kto("3", "38", "김포공항 면세점", "서울특별시 강서구", "126.8020", "37.5580")],
+      [
+        kakao("11", "김포국제공항", "교통,수송 > 교통시설 > 공항", "", "126.7942", "37.5586"),
+      ],
+    );
+    assert.equal(airport.places[0].title, "김포국제공항");
+
+    /* 앞에 지역명이 붙은 공식 명소는 바로 그곳이다. 이름을 딴 숙소가 아니다. */
+    const pavilion = await search(
+      "경포대",
+      [
+        kto("4", "32", "경포대별장", "강원특별자치도 강릉시", "128.9000", "37.8000"),
+        kto("5", "12", "강릉 경포대", "강원특별자치도 강릉시 경포로 365", "128.8960", "37.7950"),
+      ],
+      [],
+    );
+    assert.equal(pavilion.places[0].title, "강릉 경포대");
+  } finally {
+    if (originalKakao === undefined) delete process.env.KAKAO_REST_API_KEY;
+    else process.env.KAKAO_REST_API_KEY = originalKakao;
+  }
+});
+
 test("current-origin search uses Kakao only as an ephemeral fallback", async () => {
   const originalKakao = process.env.KAKAO_REST_API_KEY;
   process.env.KAKAO_REST_API_KEY = "kakao-test-key";

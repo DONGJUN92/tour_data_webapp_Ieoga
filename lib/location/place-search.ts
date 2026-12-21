@@ -15,6 +15,7 @@ import {
 import {
   kakaoLocalConfigured,
   searchKakaoLocal,
+  type KakaoPlaceKind,
 } from "@/lib/location/kakao-local";
 import { searchForwardGeocoder } from "@/lib/location/forward-geocoder";
 import {
@@ -51,11 +52,90 @@ function normalized(value: string): string {
   return normalizeName(value);
 }
 
+/* 이 결과가 검색어가 가리키는 **바로 그 장소**인가, 그 이름을 딴 다른 곳인가.
+ *
+ * `경포대`를 찾으면 `강릉 경포대`가 답이고 `경포대별장`은 다른 곳이다. `부산역`을
+ * 찾으면 `부산역 식당가`나 `올리브영 부산역점`은 답이 아니다. 글자가 겹치는지만
+ * 보면 넷이 비슷한 점수를 받는다.
+ *
+ * 앞에 붙은 말이 그 장소의 주소에 나오는 지역명이거나(`강릉` 경포대), 뒤에 붙은
+ * 말이 괄호 설명일 때만 같은 장소로 본다. `닷노트 해운대`의 `닷노트`는 주소에 없는
+ * 상호이므로 해운대가 아니다. */
+const SAME_PLACE_SCORE = 0.97;
+/* 제공자가 역·공항·터미널로 분류해 앞머리에 올린 결과. 등록명이 검색어와 달라도
+   (`김포공항` → `김포국제공항`) 그 이름을 딴 가게들보다 위에 둔다. */
+const TRANSPORT_HUB_SCORE = 0.96;
+
+function isSamePlaceName(
+  query: string,
+  title: string,
+  address: string,
+): boolean {
+  const core = title.replace(/\s*[([{「『].*$/u, "").trim();
+  if (normalized(core) === query) return true;
+  const words = core.split(/\s+/u);
+  const where = normalized(address);
+  for (let start = 1; start < words.length; start += 1) {
+    if (normalized(words.slice(start).join("")) !== query) continue;
+    return words
+      .slice(0, start)
+      .every((word) => where.includes(normalized(word)));
+  }
+  return false;
+}
+
+/* 카카오 결과의 종류는 순위에만 쓰고 응답에는 싣지 않는다. */
+type RankedPlace = UnifiedPlace & { kind?: KakaoPlaceKind };
+
+const KAKAO_KIND_RANK: Record<KakaoPlaceKind, number> = {
+  transport_hub: 0,
+  attraction: 0,
+  secondary: 2,
+};
+
+function withoutKind({ kind, ...place }: RankedPlace): UnifiedPlace {
+  void kind;
+  return place;
+}
+
+/* 같은 점수끼리의 순서. 이름이 똑같이 맞으면 그 이름의 **본래 장소**가 먼저다 —
+   역·공항·관광지가 그 이름을 딴 가게나 숙소보다 앞선다. 그다음은 군더더기가 적은
+   이름이다. 점수가 다르면 이 순서는 쓰이지 않는다. */
+function kindRank(place: RankedPlace): number {
+  if (place.kind) return KAKAO_KIND_RANK[place.kind];
+  switch (place.contentTypeId) {
+    case "12":
+    case "14":
+    case "15":
+    case "28":
+      return 0;
+    case "32":
+    case "38":
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+const providerRank = (place: UnifiedPlace) => (place.provider === "kto" ? 0 : 1);
+
+function byRelevance(a: RankedPlace, b: RankedPlace): number {
+  return (
+    b.matchScore - a.matchScore ||
+    kindRank(a) - kindRank(b) ||
+    /* 나머지가 같으면 공식 관광정보가 먼저다. 카카오끼리는 제공자가 매긴 관련도
+       순서를 지킨다(정렬이 안정적이므로 0을 돌려주면 받은 순서가 남는다). */
+    providerRank(a) - providerRank(b) ||
+    (a.provider === "kto" ? a.title.length - b.title.length : 0)
+  );
+}
+
 function nameScore(keyword: string, title: string, address: string): number {
   const query = normalized(keyword);
   const name = normalized(title);
   if (!query || !name) return 0;
   if (name === query) return 1;
+  if (isSamePlaceName(query, title, address)) return SAME_PLACE_SCORE;
   if (name.startsWith(query) || query.startsWith(name)) return 0.9;
   if (name.includes(query) || query.includes(name)) return 0.78;
   const tokens = keyword
@@ -99,8 +179,8 @@ function scoreFor(
   return { score, reason: "name" };
 }
 
-function deduplicate(places: UnifiedPlace[]): UnifiedPlace[] {
-  const result: UnifiedPlace[] = [];
+function deduplicate<T extends UnifiedPlace>(places: T[]): T[] {
+  const result: T[] = [];
   for (const place of places) {
     const duplicate = result.some(
       (current) =>
@@ -359,7 +439,12 @@ export async function searchPlaces(params: {
   const shouldFallback =
     params.fallback === "force" ||
     ktoPlaces.length === 0 ||
-    topKtoScore < 0.58 ||
+    /* 이름이 겹치기만 하고 그 이름의 장소 자체는 없는 경우. 역·공항·동네 이름은
+       관광정보에 등록되지 않는데 그 이름을 딴 매장은 등록돼 있어서, 예전 기준
+       (0.58)에서는 매장이 "충분히 비슷하다"는 이유로 보조 검색을 건너뛰었다.
+       그래서 화면이 예시로 든 `부산역`조차 찾을 수 없었다.
+       지점을 물은 검색은 아래의 지점 확인이 따로 판단하므로 예전 기준을 쓴다. */
+    topKtoScore < (query.branch ? 0.58 : SAME_PLACE_SCORE) ||
     /* 상호는 찾았지만 물어본 지점을 못 찾은 경우. 공식 관광정보에 그 지점이
        등록돼 있지 않다는 뜻이므로, 좌표를 아는 보조 제공자에게 물어본다. */
     branchUnresolved;
@@ -378,9 +463,7 @@ export async function searchPlaces(params: {
 
   if (!shouldFallback) {
     return {
-      places: ktoPlaces
-        .sort((a, b) => b.matchScore - a.matchScore)
-        .slice(0, 8),
+      places: ktoPlaces.sort(byRelevance).slice(0, 8),
       usedFallback: false,
       ktoStatus,
       branchQuery,
@@ -394,7 +477,7 @@ export async function searchPlaces(params: {
      ephemeral)를 그대로 남긴다. */
   let fallbackProvider: "kakao_local" | "forward_geocoder" =
     "forward_geocoder";
-  let fallbackPlaces: UnifiedPlace[] = [];
+  let fallbackPlaces: RankedPlace[] = [];
   if (kakaoLocalConfigured()) {
     fallbackProvider = "kakao_local";
     try {
@@ -404,11 +487,18 @@ export async function searchPlaces(params: {
           latitude: params.latitude,
           longitude: params.longitude,
         })
-      ).map((place) => {
+      ).map((place, index) => {
         const scored = scoreFor(query, place.title, place.address);
+        /* `김포공항`의 등록명은 `김포국제공항`이라 글자로는 겹치지 않는다. 제공자가
+           앞머리에 올린 역·공항·터미널은 검색어가 가리키는 바로 그곳으로 본다.
+           지점을 물은 검색에는 쓰지 않는다 — 그때 답은 역이 아니라 가게다. */
+        const isAskedHub =
+          place.kind === "transport_hub" && index < 3 && !query.branch;
         return {
           ...place,
-          matchScore: scored.score,
+          matchScore: isAskedHub
+            ? Math.max(scored.score, TRANSPORT_HUB_SCORE)
+            : scored.score,
           matchReason: scored.reason,
         };
       });
@@ -444,7 +534,7 @@ export async function searchPlaces(params: {
       )
     : fallbackPlaces;
 
-  const merged = deduplicate([...ktoPlaces, ...relevantFallback]);
+  const merged = deduplicate<RankedPlace>([...ktoPlaces, ...relevantFallback]);
 
   /* 지점 해석 여부는 최종 목록으로 판단한다. KTO 결과만 보고 계산하면,
      보조 제공자가 지점을 정확히 찾아 1순위에 올렸는데도 화면에는
@@ -473,9 +563,10 @@ export async function searchPlaces(params: {
           const byBranch = rank(b) - rank(a);
           if (byBranch) return byBranch;
         }
-        return b.matchScore - a.matchScore;
+        return byRelevance(a, b);
       })
-      .slice(0, 10),
+      .slice(0, 10)
+      .map(withoutKind),
     usedFallback: relevantFallback.length > 0,
     fallbackProvider:
       relevantFallback.length > 0 ? fallbackProvider : undefined,

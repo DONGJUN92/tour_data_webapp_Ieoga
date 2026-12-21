@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { HALF_HOUR_TIMES, todayInKorea } from "../product-app-model";
 import { ManualLocationPicker, type ManualPlace } from "../ManualLocationPicker";
 import { isSameSpot } from "@/lib/geo";
@@ -58,11 +58,12 @@ type CourseSummary = {
  * 목적을 이루지 못한다. 150분은 하루를 늘리기만 하고 얻는 것이 없어 120분을 쓴다. */
 const COURSE_STOP_GAP_MINUTES = 120;
 const COURSE_MAX_STOPS = 5;
+/* 코스가 스스로 잡는 마지막 시작 시각. 자정까지 채웠더니 저녁에 들어온 여행자의
+   코스가 습지 산책을 밤 10시 30분에 잡았다. 여행자가 직접 더 늦은 시각을 고르는
+   것은 막지 않는다 — 야경처럼 밤이 목적인 곳도 있다. */
+const COURSE_LAST_START_MINUTES = 21 * 60;
 
-function courseStartMinutes(date: string, now = Date.now()): number {
-  const todayKst = todayInKorea();
-  if (date !== todayKst) return 11 * 60;
-  /* 지금 시각(한국)을 분으로. 90분 뒤로 밀고 30분 격자에 올린다. */
+function koreaMinutesOfDay(now: number): number {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Seoul",
     hour: "2-digit",
@@ -70,8 +71,13 @@ function courseStartMinutes(date: string, now = Date.now()): number {
     hourCycle: "h23",
   }).formatToParts(new Date(now));
   const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  const nowMinutes = Number(value.hour) * 60 + Number(value.minute);
-  return Math.ceil((nowMinutes + COURSE_STOP_GAP_MINUTES) / 30) * 30;
+  return Number(value.hour) * 60 + Number(value.minute);
+}
+
+function courseStartMinutes(date: string, now = Date.now()): number {
+  if (date !== todayInKorea()) return 11 * 60;
+  /* 지금에서 지점 간격만큼 뒤로 밀고 30분 격자에 올린다. */
+  return Math.ceil((koreaMinutesOfDay(now) + COURSE_STOP_GAP_MINUTES) / 30) * 30;
 }
 
 function minutesToClock(minutes: number): string {
@@ -88,7 +94,7 @@ export function coursePlanEntries(
   const used = stops.slice(0, COURSE_MAX_STOPS);
   const first = courseStartMinutes(date, now);
   const entries: PlanEntry[] = [];
-  /* 자정에 걸려 못 넣은 지점 수. 세는 이유는 말해 줘야 하기 때문이다.
+  /* 시간이 늦어 못 넣은 지점 수. 세는 이유는 말해 줘야 하기 때문이다.
      실측(2026-08-19 15:50 KST): 오늘 날짜로 4곳 코스를 등록하면 첫 지점이
      18:00이 되어 네 번째 지점(대청호)이 24:00을 넘겨 조용히 사라졌다. 화면은
      "4곳"이라고 했는데 등록된 일정은 3곳이었고, 어디가 빠졌는지도 왜 빠졌는지도
@@ -96,9 +102,9 @@ export function coursePlanEntries(
   let dropped = 0;
   used.forEach((stop, index) => {
     const minutes = first + index * COURSE_STOP_GAP_MINUTES;
-    /* 자정을 넘기면 그 지점부터는 넣지 않는다. 날짜를 넘긴 시각을 같은 날짜에
-       붙이면 시각이 거꾸로 가고, 계약이 그것을 거절한다. */
-    if (minutes >= 24 * 60) {
+    /* 너무 늦은 지점부터는 넣지 않는다. 자정을 넘긴 시각을 같은 날짜에 붙이면
+       시각이 거꾸로 가고, 계약이 그것을 거절한다. */
+    if (minutes > COURSE_LAST_START_MINUTES) {
       dropped += 1;
       return;
     }
@@ -119,8 +125,52 @@ export function coursePlanEntries(
 }
 
 const STEPS: Step[] = ["date", "start", "appointment", "confirm"];
-const START_TIME = "09:00";
+const DEFAULT_START_TIME = "09:00";
 const MIN_LEAD_MINUTES = 15;
+
+/* 출발 시각의 초기값. 다른 날이면 오전 9시, 오늘이면 지금이다. 예전에는 오후 4시에
+   등록해도 "09:00 출발"로 적고 그대로 저장했다. */
+function defaultStartTime(date: string, now = Date.now()): string {
+  if (date !== todayInKorea()) return DEFAULT_START_TIME;
+  return minutesToClock(Math.floor(koreaMinutesOfDay(now) / 30) * 30);
+}
+
+/* 고르는 칸과 같은 말로 적는다. 칸에는 "오후 6:00"인데 목록에는 "18:00"이면 같은
+   시각인지 한 번 더 셈해야 한다. */
+function clockLabel(clock: string, language: Language): string {
+  if (language === "en") return clock;
+  return HALF_HOUR_TIMES.find(({ value }) => value === clock)?.label ?? clock;
+}
+
+function clockToMinutes(clock: string): number {
+  const [hour, minute] = clock.split(":").map(Number);
+  return hour * 60 + minute;
+}
+
+function nextDate(date: string): string {
+  const next = new Date(Date.parse(`${date}T12:00:00+09:00`) + 86_400_000);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" }).format(next);
+}
+
+/* 시각을 고치면 시각 순으로 다시 놓는다. 순서를 손으로 맞추게 하지 않는다. */
+function byTime(plan: PlanEntry[]): PlanEntry[] {
+  return [...plan].sort((a, b) => a.time.localeCompare(b.time));
+}
+
+/* 같은 곳을 두 번 넣을 수 있으므로 몇 번째 등장인지까지 넣는다. 자리 번호를 쓰면
+   시각을 고쳐 순서가 바뀔 때 고르던 칸이 다시 만들어져 포커스를 잃는다. */
+function entryKey(plan: PlanEntry[], index: number): string {
+  const { title, latitude, longitude } = plan[index].place;
+  const same = plan
+    .slice(0, index)
+    .filter(
+      ({ place }) =>
+        place.title === title &&
+        place.latitude === latitude &&
+        place.longitude === longitude,
+    ).length;
+  return `${title}-${latitude}-${longitude}-${same}`;
+}
 
 function appointmentAt(date: string, time: string): number {
   return Date.parse(`${date}T${time}:00+09:00`);
@@ -142,6 +192,7 @@ function firstPlanError(
   date: string,
   plan: PlanEntry[],
   language: Language,
+  startTime: string,
   now = Date.now(),
 ): string {
   const t = (ko: string, en: string) => (language === "en" ? en : ko);
@@ -151,11 +202,11 @@ function firstPlanError(
       "A new trip cannot be scheduled in the past.",
     );
   }
-  let previous = START_TIME;
+  let previous = startTime;
   for (const entry of plan) {
     if (entry.time <= previous) {
       return t(
-        `일정 시각은 앞 일정(${previous})보다 늦어야 합니다.`,
+        `일정 시각은 앞 일정(${clockLabel(previous, language)})보다 늦어야 합니다.`,
         `Each stop must be later than the previous stop (${previous}).`,
       );
     }
@@ -185,6 +236,8 @@ export function PlanWizard() {
   const [date, setDate] = useState(todayInKorea());
   const [start, setStart] = useState<ManualPlace | null>(null);
   const [plan, setPlan] = useState<PlanEntry[]>([]);
+  /* 비어 있으면 날짜에서 정한 초기값을 쓴다. 확인 화면에서 고친 값만 담는다. */
+  const [pickedStartTime, setPickedStartTime] = useState("");
   const [pending, setPending] = useState<ManualPlace | null>(null);
   const [pendingTime, setPendingTime] = useState("14:00");
   const [pendingLocked, setPendingLocked] = useState(true);
@@ -194,6 +247,8 @@ export function PlanWizard() {
   /* 확인 화면에 남기는 안내. 오류가 아니라 "이렇게 줄여 담았다"는 사실이므로
      오류 자리에 쓰지 않는다 — 붉은 글씨는 못 넘어간다는 뜻으로 읽힌다. */
   const [planNote, setPlanNote] = useState("");
+  /* 오늘 다 못 담은 코스. 날짜만 내일로 옮겨 다시 담을 수 있게 들고 있는다. */
+  const [unfitCourse, setUnfitCourse] = useState<CourseStopSummary[]>([]);
   /* 추천코스를 받아 일정으로 삼는 경로. 꼭 지킬 약속이 아직 없어서 무엇을 할지부터
      정하고 싶은 여행자를 위한 자리다. 새 단계를 만들지 않고 이 단계 안에서 처리한다
      — 단계 배열은 진행 표시와 뒤로가기 규칙이 함께 걸려 있다. */
@@ -214,6 +269,23 @@ export function PlanWizard() {
   const index = STEPS.indexOf(step);
   const tr = (ko: string, en: string) => (language === "en" ? en : ko);
   const times = useMemo(() => HALF_HOUR_TIMES, []);
+  const startTime = pickedStartTime || defaultStartTime(date);
+
+  /* 단계가 바뀌면 새 질문으로 포커스를 옮긴다. 화면이 통째로 바뀌는데 포커스가
+     사라진 단추 자리에 남으면 스크린리더는 무엇이 바뀌었는지 말하지 않고, 앞
+     화면의 스크롤 위치가 남아 질문이 화면 밖에 있을 수 있다. 처음 열 때는 옮기지
+     않는다. */
+  const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const shownStepRef = useRef<Step>("date");
+  useEffect(() => {
+    if (shownStepRef.current === step) return;
+    shownStepRef.current = step;
+    const frame = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0 });
+      stepHeadingRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [step]);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -243,10 +315,10 @@ export function PlanWizard() {
     if (!pending) {
       return tr("먼저 장소를 선택해 주세요.", "Select a place first.");
     }
-    const previousTime = plan.at(-1)?.time ?? START_TIME;
+    const previousTime = plan.at(-1)?.time ?? startTime;
     if (pendingTime <= previousTime) {
       return tr(
-        `이 장소는 앞 일정(${previousTime})보다 늦은 시각으로 잡아 주세요.`,
+        `이 장소는 앞 일정(${clockLabel(previousTime, language)})보다 늦은 시각으로 잡아 주세요.`,
         `Schedule this stop later than the previous stop (${previousTime}).`,
       );
     }
@@ -261,6 +333,43 @@ export function PlanWizard() {
       );
     }
     return "";
+  }
+
+  /* 고를 수 있는 가장 이른 시각을 미리 넣어 둔다. 오후 4시에 오늘 약속을 고르는데
+     초기값이 오후 2시면, 고르자마자 "앞 일정보다 늦어야 합니다"부터 보게 된다. */
+  function suggestPendingTime(current: string): string {
+    const afterPrevious =
+      clockToMinutes(plan.at(-1)?.time ?? startTime) + 30;
+    const afterNow =
+      date === todayInKorea()
+        ? Math.ceil((koreaMinutesOfDay(Date.now()) + 60) / 30) * 30
+        : 0;
+    const earliest = Math.max(afterPrevious, afterNow);
+    if (clockToMinutes(current) >= earliest) return current;
+    return minutesToClock(Math.min(earliest, 23 * 60 + 30));
+  }
+
+  function changeEntry(entryIndex: number, patch: Partial<PlanEntry>) {
+    clearError();
+    setPlan((previous) =>
+      byTime(
+        previous.map((entry, position) =>
+          position === entryIndex ? { ...entry, ...patch } : entry,
+        ),
+      ),
+    );
+  }
+
+  function removeEntry(entryIndex: number) {
+    clearError();
+    const rest = plan.filter((_, position) => position !== entryIndex);
+    setPlan(rest);
+    /* 갈 곳이 하나도 남지 않으면 확인할 것이 없다. 고르는 화면으로 돌아간다. */
+    if (!rest.length) {
+      setPlanNote("");
+      setUnfitCourse([]);
+      setStep("appointment");
+    }
   }
 
   function addPending() {
@@ -294,13 +403,45 @@ export function PlanWizard() {
 
        둘 다 없을 때만 시·도를 청한다. 검색으로 고른 장소는 행정구역 코드를 함께
        주지 않는 경우가 있어서, 그때는 물어보는 것이 추측하는 것보다 낫다. */
-    const regionCode = area.regionCode || start?.areaCode || "";
-    const districtCode = area.districtCode || start?.sigunguCode || "";
+    let regionCode = area.regionCode || start?.areaCode || "";
+    let districtCode = area.districtCode || start?.sigunguCode || "";
+    /* 역·공항처럼 관광정보에 없는 출발지는 좌표만 있고 행정구역 코드가 없다. 좌표가
+       있으면 어느 시·군·구인지는 조회해서 알 수 있다. 추측이 아니므로 다시 묻지
+       않는다. 조회가 안 될 때만 아래에서 시·도를 청한다. */
+    if (!regionCode && start) {
+      setCourseState("loading");
+      try {
+        const response = await fetch("/api/v1/location/resolve", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            latitude: start.latitude,
+            longitude: start.longitude,
+          }),
+        });
+        const found = (await response.json()) as {
+          areaCode?: string;
+          sigunguCode?: string;
+        };
+        if (response.ok && found.areaCode) {
+          regionCode = found.areaCode;
+          districtCode = found.sigunguCode ?? "";
+          setStart({
+            ...start,
+            areaCode: regionCode,
+            sigunguCode: districtCode || undefined,
+          });
+        }
+      } catch {
+        /* 아래 안내가 시·도를 직접 고르게 한다. */
+      }
+      if (!regionCode) setCourseState("idle");
+    }
     if (!regionCode) {
       setError(
         tr(
-          "코스를 추천하려면 시·도를 골라 주세요. 앞 단계에서 고른 장소에 행정구역 정보가 없었습니다.",
-          "Choose a province to get courses — the place you picked earlier carried no administrative region.",
+          "코스를 추천하려면 시·도를 골라 주세요. 앞 단계에서 고른 장소가 어느 지역인지 확인하지 못했습니다.",
+          "Choose a province to get courses — we could not tell which region the place you picked is in.",
         ),
       );
       return;
@@ -467,52 +608,77 @@ export function PlanWizard() {
         stops = payload?.course?.stops ?? [];
         if (payload?.notes?.length) setCourseNotes(payload.notes);
       }
-      const { entries, dropped } = coursePlanEntries(
-        withoutOrigin(stops),
-        date,
-      );
-      if (entries.length < 1) {
-        setError(
-          tr(
-            "이 코스에서 일정으로 옮길 수 있는 지점을 찾지 못했습니다.",
-            "No usable stops were found in this course.",
-          ),
-        );
-        return;
-      }
-      /* 출발지가 아직 없으면 코스의 첫 지점을 출발지로 쓴다. 코스만 받고 들어온
-         여행자에게 출발지를 또 묻지 않는다.
-
-         출발지가 이미 있으면 그대로 둔다. 이때 코스 지점에 출발지가 섞여 있었다면
-         위 `withoutOrigin`이 이미 빼 두었으므로 여기서 다시 볼 필요가 없다. */
-      if (!start) {
-        setStart(entries[0].place);
-        setPlan(entries.slice(1));
-      } else {
-        setPlan(entries);
-      }
-      /* 자정에 걸려 못 담은 지점이 있으면 확인 화면에서 말한다. 몇 곳을 담았는지
-         적어, 코스에서 본 수와 다른 이유를 여행자가 알 수 있게 한다. */
-      setPlanNote(
-        dropped > 0
-          ? tr(
-              `하루 안에 담을 수 있는 ${entries.length}곳만 넣었어요. 나머지 ${dropped}곳은 자정을 넘겨서 빼 두었습니다. 날짜를 바꾸거나 시각을 앞당기면 더 담을 수 있어요.`,
-              `We added the ${entries.length} stops that fit in one day. The other ${dropped} would run past midnight. Pick another date or move the times earlier to fit more.`,
-            )
-          : "",
-      );
-      setCourseState("idle");
-      setCourses([]);
-      setPending(null);
-      setStep("confirm");
+      placeCourse(stops, date);
     } finally {
       setCourseApplying("");
     }
   }
 
+  function placeCourse(stops: CourseStopSummary[], targetDate: string) {
+    const usable = withoutOrigin(stops);
+    const { entries, dropped } = coursePlanEntries(
+      withoutOrigin(stops),
+      targetDate,
+    );
+    if (entries.length < 1) {
+      setError(
+        usable.length > 0
+          ? tr(
+              "오늘은 남은 시간이 짧아 이 코스를 담을 수 없습니다. 첫 단계로 돌아가 날짜를 내일 이후로 바꿔 주세요.",
+              "There is not enough of today left for this course. Go back to the first step and pick a later date.",
+            )
+          : tr(
+              "이 코스에서 일정으로 옮길 수 있는 지점을 찾지 못했습니다.",
+              "No usable stops were found in this course.",
+            ),
+      );
+      return;
+    }
+    /* 출발지가 아직 없으면 코스의 첫 지점을 출발지로 쓴다. 코스만 받고 들어온
+       여행자에게 출발지를 또 묻지 않는다.
+
+       출발지가 이미 있으면 그대로 둔다. 이때 코스 지점에 출발지가 섞여 있었다면
+       위 `withoutOrigin`이 이미 빼 두었으므로 여기서 다시 볼 필요가 없다. */
+    if (!start) {
+      setStart(entries[0].place);
+      setPlan(entries.slice(1));
+    } else {
+      setPlan(entries);
+    }
+    /* 시간이 늦어 못 담은 지점이 있으면 확인 화면에서 말한다. 몇 곳을 담았는지
+       적어, 코스에서 본 수와 다른 이유를 여행자가 알 수 있게 한다. */
+    const tooLateToday = dropped > 0 && targetDate === todayInKorea();
+    setPlanNote(
+      dropped === 0
+        ? ""
+        : tooLateToday
+          ? tr(
+              `오늘 담을 수 있는 ${entries.length}곳만 넣었어요. 나머지 ${dropped}곳은 시작이 밤 9시를 넘겨서 빼 두었습니다.`,
+              `We added the ${entries.length} stops that still fit today. The other ${dropped} would start after 9 pm.`,
+            )
+          : tr(
+              `하루에 무리 없는 ${entries.length}곳만 넣었어요. 나머지 ${dropped}곳은 빼 두었습니다.`,
+              `We added ${entries.length} stops, a comfortable number for one day, and left out ${dropped}.`,
+            ),
+    );
+    setUnfitCourse(tooLateToday ? stops : []);
+    setCourseState("idle");
+    setCourses([]);
+    setPending(null);
+    setStep("confirm");
+  }
+
+  function moveCourseToTomorrow() {
+    clearError();
+    const tomorrow = nextDate(date);
+    setDate(tomorrow);
+    setPickedStartTime("");
+    placeCourse(unfitCourse, tomorrow);
+  }
+
   function review() {
     clearError();
-    const validation = firstPlanError(date, plan, language);
+    const validation = firstPlanError(date, plan, language, startTime);
     if (validation) {
       setError(validation);
       return;
@@ -523,6 +689,7 @@ export function PlanWizard() {
   function back() {
     clearError();
     setPlanNote("");
+    setUnfitCourse([]);
     if (step === "appointment") {
       if (pending) {
         setPending(null);
@@ -543,7 +710,7 @@ export function PlanWizard() {
 
   async function save() {
     if (!start) return;
-    const validation = firstPlanError(date, plan, language);
+    const validation = firstPlanError(date, plan, language, startTime);
     if (validation) {
       setError(validation);
       return;
@@ -557,7 +724,7 @@ export function PlanWizard() {
           sequence: 0,
           type: "visit" as const,
           title: start.title,
-          startAt: `${date}T${START_TIME}:00+09:00`,
+          startAt: `${date}T${startTime}:00+09:00`,
           locked: false,
           reservation: false,
           location: {
@@ -634,6 +801,13 @@ export function PlanWizard() {
     }
   }
 
+  /* 확인 화면에서는 고치는 즉시 알려 준다. 등록을 눌러야 비로소 틀렸다고 하면
+     어느 칸을 고친 것이 문제였는지 되짚어야 한다. */
+  const planError =
+    step === "confirm" && plan.length
+      ? firstPlanError(date, plan, language, startTime)
+      : "";
+
   const languageToggle = (
     <div className={styles.language} role="group" aria-label={tr("언어 선택", "Language")}>
       <button
@@ -665,14 +839,14 @@ export function PlanWizard() {
         <ol className={styles.route}>
           <li>
             <span>1</span>
-            <div><strong>{start?.title}</strong><em>{START_TIME}</em></div>
+            <div><strong>{start?.title}</strong><em>{clockLabel(startTime, language)}</em></div>
           </li>
           {plan.map((entry, entryIndex) => (
             <li key={`${entry.place.title}-${entryIndex}`}>
               <span>{entryIndex + 2}</span>
               <div>
                 <strong>{entry.place.title}</strong>
-                <em>{entry.time}{entry.locked ? tr(" · 잠금", " · locked") : ""}</em>
+                <em>{clockLabel(entry.time, language)}{entry.locked ? tr(" · 잠금", " · locked") : ""}</em>
               </div>
             </li>
           ))}
@@ -722,7 +896,7 @@ export function PlanWizard() {
 
       {step === "date" && (
         <section className={styles.step}>
-          <h1>{tr("언제 가세요?", "When are you travelling?")}</h1>
+          <h1 ref={stepHeadingRef} tabIndex={-1}>{tr("언제 가세요?", "When are you travelling?")}</h1>
           <label className={styles.label} htmlFor="plan-date">
             {tr("여행 날짜", "Travel date")}
           </label>
@@ -735,6 +909,7 @@ export function PlanWizard() {
             aria-invalid={Boolean(error)}
             onChange={(event) => {
               setDate(event.target.value);
+              setPickedStartTime("");
               clearError();
             }}
           />
@@ -754,7 +929,7 @@ export function PlanWizard() {
 
       {step === "start" && (
         <section className={styles.step}>
-          <h1>{tr("어디서 시작하세요?", "Where does the trip start?")}</h1>
+          <h1 ref={stepHeadingRef} tabIndex={-1}>{tr("어디서 시작하세요?", "Where does the trip start?")}</h1>
           <ManualLocationPicker
             language={language}
             purpose="saved_stop"
@@ -774,7 +949,7 @@ export function PlanWizard() {
 
       {step === "appointment" && (
         <section className={styles.step}>
-          <h1>
+          <h1 ref={stepHeadingRef} tabIndex={-1}>
             {plan.length === 0
               ? tr("꼭 지킬 약속이 있나요?", "What appointment must be protected?")
               : tr(
@@ -839,7 +1014,7 @@ export function PlanWizard() {
                   <span>{entryIndex + 2}</span>
                   <div>
                     <strong>{entry.place.title}</strong>
-                    <em>{entry.time}{entry.locked ? tr(" · 잠금", " · locked") : ""}</em>
+                    <em>{clockLabel(entry.time, language)}{entry.locked ? tr(" · 잠금", " · locked") : ""}</em>
                   </div>
                 </li>
               ))}
@@ -860,6 +1035,7 @@ export function PlanWizard() {
               )}
               onPick={(place) => {
                 setPending(place);
+                setPendingTime(suggestPendingTime);
                 clearError();
               }}
               /* 꼭 지킬 약속이 아직 없어 무엇을 할지부터 정하고 싶은 경우.
@@ -989,19 +1165,85 @@ export function PlanWizard() {
 
       {step === "confirm" && (
         <section className={styles.step}>
-          <h1>{tr("이렇게 등록할까요?", "Register this itinerary?")}</h1>
+          <h1 ref={stepHeadingRef} tabIndex={-1}>{tr("이렇게 등록할까요?", "Register this itinerary?")}</h1>
           <p className={styles.summaryDate}>{formatPlanDate(date, language)}</p>
-          <ol className={styles.route}>
+          <p className={styles.courseNote}>
+            {tr(
+              "시각을 바꾸면 순서도 함께 맞춰집니다. 꼭 지킬 일정은 복구할 때 옮기지 않습니다.",
+              "Change a time and the order follows. Protected stops stay put when we recover your trip.",
+            )}
+          </p>
+          <ol className={`${styles.route} ${styles.routeEditable}`}>
             <li>
               <span>1</span>
-              <div><strong>{start?.title}</strong><em>{START_TIME}</em></div>
+              <div>
+                <strong>{start?.title}</strong>
+                <select
+                  className={styles.timeField}
+                  aria-label={tr(
+                    `${start?.title ?? "출발지"} 출발 시각`,
+                    `Departure time from ${start?.title ?? "the start"}`,
+                  )}
+                  value={startTime}
+                  onChange={(event) => {
+                    setPickedStartTime(event.target.value);
+                    clearError();
+                  }}
+                >
+                  {times.map((time) => (
+                    <option key={time.value} value={time.value}>
+                      {language === "en" ? time.value : time.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </li>
             {plan.map((entry, entryIndex) => (
-              <li key={`${entry.place.title}-${entryIndex}`}>
+              <li key={entryKey(plan, entryIndex)}>
                 <span>{entryIndex + 2}</span>
                 <div>
                   <strong>{entry.place.title}</strong>
-                  <em>{entry.time}{entry.locked ? tr(" · 잠금", " · locked") : ""}</em>
+                  <select
+                    className={styles.timeField}
+                    aria-label={tr(
+                      `${entry.place.title} 시각`,
+                      `Time for ${entry.place.title}`,
+                    )}
+                    value={entry.time}
+                    onChange={(event) =>
+                      changeEntry(entryIndex, { time: event.target.value })
+                    }
+                  >
+                    {times.map((time) => (
+                      <option key={time.value} value={time.value}>
+                        {language === "en" ? time.value : time.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className={styles.rowActions}>
+                    <button
+                      type="button"
+                      aria-pressed={entry.locked}
+                      className={entry.locked ? styles.lockOn : undefined}
+                      onClick={() =>
+                        changeEntry(entryIndex, { locked: !entry.locked })
+                      }
+                    >
+                      {entry.locked
+                        ? tr("꼭 지킬 일정 ✓", "Protected ✓")
+                        : tr("꼭 지킬 일정으로", "Protect this")}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={tr(
+                        `${entry.place.title} 빼기`,
+                        `Remove ${entry.place.title}`,
+                      )}
+                      onClick={() => removeEntry(entryIndex)}
+                    >
+                      {tr("빼기", "Remove")}
+                    </button>
+                  </span>
                 </div>
               </li>
             ))}
@@ -1011,7 +1253,18 @@ export function PlanWizard() {
               {planNote}
             </p>
           )}
-          {error && <p className={styles.error} role="alert">{error}</p>}
+          {unfitCourse.length > 0 && (
+            <button
+              type="button"
+              className={styles.secondary}
+              onClick={moveCourseToTomorrow}
+            >
+              {tr("내일 날짜로 옮겨 다시 담기", "Move this course to tomorrow")}
+            </button>
+          )}
+          {(error || planError) && (
+            <p className={styles.error} role="alert">{error || planError}</p>
+          )}
           <button
             type="button"
             className={styles.primary}

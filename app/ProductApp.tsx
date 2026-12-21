@@ -39,7 +39,6 @@ import {
   Counterfactual,
   DataContribution,
   District,
-  GUIDE_STORAGE_KEY,
   HealthResponse,
   INCIDENTS,
   INCIDENTS_EN,
@@ -640,19 +639,10 @@ export function ProductApp() {
     };
   }, []);
 
-  useEffect(() => {
-    if (
-      journeyState !== "ready" ||
-      executionState !== "ready" ||
-      journeyPlan ||
-      activeExecution
-    ) {
-      return;
-    }
-    if (window.localStorage.getItem(GUIDE_STORAGE_KEY) !== "seen") {
-      setGuideOpen(true);
-    }
-  }, [activeExecution, executionState, journeyPlan, journeyState]);
+  /* 사용 안내는 스스로 열리지 않는다. 처음 온 사람에게 자동으로 띄웠더니, 첫 화면에서
+     "일정이 틀어졌어요"를 누른 여행자가 답 대신 화면을 덮는 안내 창을 먼저 만났다.
+     급해서 들어온 사람이 가장 먼저 해야 할 일이 창을 닫는 것이 됐다. 안내는 아래
+     시작 방법 줄과 머리말의 단추로 언제든 열 수 있다. */
 
   useEffect(() => {
     let live = true;
@@ -942,11 +932,6 @@ export function ProductApp() {
     return () => window.clearTimeout(timer);
   }, [appointmentDirty, journeyPlan]);
 
-  function dismissSimulationGuide() {
-    window.localStorage.setItem(GUIDE_STORAGE_KEY, "seen");
-    setGuideOpen(false);
-  }
-
   async function findPracticePlace(
     keywords: string[],
   ): Promise<PlaceSearchResult> {
@@ -1024,7 +1009,6 @@ export function ProductApp() {
       setJourneyError("");
       setPracticeReady(true);
       setPracticeState("success");
-      window.localStorage.setItem(GUIDE_STORAGE_KEY, "seen");
       setGuideOpen(false);
       window.setTimeout(() => {
         document
@@ -2182,6 +2166,22 @@ export function ProductApp() {
   const insightCoverage = useMemo(() => asRecord(insightDetail?.coverage), [insightDetail]);
   const hasExecution = Boolean(activeExecution);
 
+  /* 저장한 일정이 없을 때의 문구. 확인하는 동안 자리를 잡는 데도 같은 것을 쓴다. */
+  const emptyBranch =
+    language === "en"
+      ? {
+          question: "No trip saved yet. You can still search right now.",
+          search: "Answer three questions and search",
+          enter: "Enter my trip first",
+          practice: "Try a practice trip",
+        }
+      : {
+          question: "저장해 둔 일정이 없어도 바로 찾을 수 있어요.",
+          search: "세 번만 답하고 바로 찾기",
+          enter: "일정부터 적을게요",
+          practice: "연습 일정으로 먼저 써 보기",
+        };
+
   return (
     <div
       className={`product-shell ${hasExecution ? "has-active-execution" : ""}`}
@@ -2197,7 +2197,6 @@ export function ProductApp() {
         loadError={practiceError}
         language={language}
         onClose={() => setGuideOpen(false)}
-        onDismiss={dismissSimulationGuide}
         onLoadPracticeItinerary={() => void loadPracticeItinerary()}
       />
 
@@ -2319,33 +2318,112 @@ export function ProductApp() {
                 일정을 미리 넣어 두었는지 여부다. 상황이 같은데 입구가 둘이면
                 사용자는 어느 쪽인지 매번 판단해야 한다.
 
-                기본값은 "있어요"다. 아래 폼이 그대로 보이므로 늘 쓰던 사람은
-                클릭이 늘지 않는다. */}
-            <div className="plan-branch" role="group" aria-label={language === "en" ? "How to start" : "시작 방법"}>
-              <span className="plan-branch-question">
-                {language === "en"
-                  ? "Do you have a plan saved here?"
-                  : "여기에 저장해 둔 일정이 있나요?"}
-              </span>
-              <div className="plan-branch-choices">
-                <span className="plan-branch-current" aria-current="true">
-                  {language === "en" ? "Yes — edit it below" : "네, 아래에서 고칠게요"}
-                </span>
-                <a href="/flow" data-testid="plan-branch-flow">
+                저장된 일정을 확인하는 동안에는 "있어요"가 기본값이다. 확인이 끝나면
+                묻지 않는다 — 답을 이미 알고 있다. 저장한 일정이 있는 사람에게
+                "저장해 둔 일정이 있나요?"를 묻거나, 없는 사람에게 "네, 아래에서
+                고칠게요"를 골라 둔 채로 보여 주면 화면이 자기 상태를 모르는
+                것처럼 읽힌다. */}
+            {journeyState === "ready" && journeyPlan ? (
+              <div
+                className="plan-branch"
+                role="group"
+                aria-label={language === "en" ? "Your saved trip" : "저장한 일정"}
+                data-testid="plan-branch-saved"
+              >
+                <span className="plan-branch-question">
                   {language === "en"
-                    ? "No — answer three questions instead"
-                    : "아니요, 세 번만 답하고 찾을게요"}
-                </a>
+                    ? `Saved trip: ${journeyPlan.title}`
+                    : `저장한 일정 · ${journeyPlan.title}`}
+                </span>
+                <div className="plan-branch-choices">
+                  <a href="/flow" data-testid="plan-branch-flow">
+                    {language === "en"
+                      ? "Search without this trip"
+                      : "이 일정과 상관없이 찾기"}
+                  </a>
+                </div>
+              </div>
+            ) : journeyState === "ready" ? (
+              <div
+                className="plan-branch is-empty"
+                role="group"
+                aria-label={language === "en" ? "How to start" : "시작 방법"}
+                data-testid="plan-branch-empty"
+              >
+                <span className="plan-branch-question">
+                  {emptyBranch.question}
+                </span>
+                <div className="plan-branch-choices">
+                  <a
+                    href="/flow"
+                    className="is-primary"
+                    data-testid="plan-branch-flow"
+                  >
+                    {emptyBranch.search}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      document
+                        .querySelector(".journey-builder")
+                        ?.scrollIntoView({ block: "start" })
+                    }
+                  >
+                    {emptyBranch.enter}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="plan-branch-guide"
+                    onClick={() => {
+                      setPracticeError("");
+                      setGuideOpen(true);
+                    }}
+                  >
+                    {emptyBranch.practice}
+                  </button>
+                </div>
+              </div>
+            ) : (
+            <div className="plan-branch is-checking" role="group" aria-label={language === "en" ? "How to start" : "시작 방법"}>
+              <div className="plan-branch-layer">
+                <span className="plan-branch-question">
+                  {language === "en"
+                    ? "Do you have a plan saved here?"
+                    : "여기에 저장해 둔 일정이 있나요?"}
+                </span>
+                <div className="plan-branch-choices">
+                  <span className="plan-branch-current" aria-current="true">
+                    {language === "en" ? "Yes — edit it below" : "네, 아래에서 고칠게요"}
+                  </span>
+                  <a href="/flow" data-testid="plan-branch-flow">
+                    {language === "en"
+                      ? "No — answer three questions instead"
+                      : "아니요, 세 번만 답하고 찾을게요"}
+                  </a>
+                </div>
+              </div>
+              {/* 확인이 끝나면 나올 내용을 보이지 않게 겹쳐 자리를 미리 잡는다. 높이를
+                  숫자로 적으면 폭과 언어가 바뀔 때마다 어긋나 아래 제목이 튄다. */}
+              <div className="plan-branch-layer is-reserving" aria-hidden="true">
+                <span className="plan-branch-question">{emptyBranch.question}</span>
+                <div className="plan-branch-choices">
+                  <span className="plan-branch-reserved">{emptyBranch.search}</span>
+                  <span className="plan-branch-reserved">{emptyBranch.enter}</span>
+                  <span className="plan-branch-reserved">{emptyBranch.practice}</span>
+                </div>
               </div>
             </div>
+            )}
 
             {executionState === "loading" && (
-              <div className="execution-loading" role="status">
-                <span className="loading-ring dark" aria-hidden="true" />
+              /* 눈에 보이는 자리를 차지하지 않는다. 160px 상자로 띄웠다 치우면,
+                 진행 중인 여행이 없는 대부분의 방문자가 매번 제목이 위로 튀는
+                 화면을 봤다. 화면낭독기에는 그대로 알린다. */
+              <p className="sr-only" role="status">
                 {language === "en"
                   ? "Checking for an active recovery journey."
                   : "진행 중인 복구 여행을 확인하고 있습니다."}
-              </div>
+              </p>
             )}
             {placeToPlan && (
               <PlanPlacementDialog
@@ -2456,11 +2534,14 @@ export function ProductApp() {
                     </>
                   )}
                 </p>
-                <p className="hero-promise">
-                  {language === "en"
-                    ? "No itinerary needed. Ten seconds to start."
-                    : "일정을 미리 등록하지 않아도 됩니다. 10초면 시작할 수 있어요."}
-                </p>
+                {/* 이미 일정을 저장한 사람에게는 하지 않는 말이다. */}
+                {!journeyPlan && (
+                  <p className="hero-promise">
+                    {language === "en"
+                      ? "No itinerary needed. Ten seconds to start."
+                      : "일정을 미리 등록하지 않아도 됩니다. 10초면 시작할 수 있어요."}
+                  </p>
+                )}
               </div>
               <aside className="scope-card" aria-label={language === "en" ? "Service coverage" : "서비스 범위"}>
                 <span className="scope-orbit" aria-hidden="true">
@@ -3202,7 +3283,10 @@ export function ProductApp() {
                         <b>{tr("현재 위치 자동 입력 완료", "Current location found")}</b>
                         <strong>
                           {originLabel || tr("내 현재 위치", "My current location")}
-                          {[selectedRegion?.name, selectedDistrict?.name].some(Boolean)
+                          {/* 위치 이름이 이미 행정구역이면 같은 말을 두 번 적지 않는다. */}
+                          {[selectedRegion?.name, selectedDistrict?.name].some(
+                            (name) => name && !originLabel.includes(name),
+                          )
                             ? ` · ${regionDisplayName(
                                 [selectedRegion?.name, selectedDistrict?.name]
                                   .filter(Boolean)

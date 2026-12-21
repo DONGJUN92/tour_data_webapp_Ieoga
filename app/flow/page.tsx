@@ -9,5 +9,9 @@ export const metadata: Metadata = {
 };
 
 export default function FlowPage() {
-  return <FlowApp />;
+  return (
+    <main id="main-content" tabIndex={-1}>
+      <FlowApp />
+    </main>
+  );
 }

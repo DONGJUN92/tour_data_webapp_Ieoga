@@ -248,6 +248,69 @@
   text-align: left;
 }
 
+/* 확인 화면의 고칠 수 있는 줄. 이름을 위에, 고치는 칸을 아래에 둔다 — 한 줄에
+   모두 넣으면 좁은 화면에서 장소 이름이 한 글자씩 꺾인다. */
+.done .route {
+  width: 100%;
+}
+
+.routeEditable li {
+  align-items: flex-start;
+}
+
+.routeEditable li > div {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.routeEditable strong {
+  flex: 1 1 100%;
+  line-height: 1.45;
+}
+
+.timeField {
+  flex: 1 1 120px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #d7dee6;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.rowActions {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.rowActions button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #d7dee6;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rowActions .lockOn {
+  border-color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand-deep);
+}
+
+.step h1:focus {
+  outline: none;
+}
+
 .error {
   margin: 0;
   padding: 12px 14px;

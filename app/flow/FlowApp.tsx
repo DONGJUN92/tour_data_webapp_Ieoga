@@ -194,6 +194,10 @@ const REJECTION_LABELS: Record<
     ko: "그 시각에 운영하지 않음",
     en: "Officially closed at that time",
   },
+  VISITORS_NOT_ADMITTED: {
+    ko: "외부 방문객은 이용할 수 없는 곳",
+    en: "Not open to outside visitors",
+  },
   OPERATING_STATUS_UNCONFIRMED: {
     ko: "체류 시간 전체의 운영 여부가 확인되지 않음",
     en: "Opening for the full proposed stay is unconfirmed",
@@ -693,7 +697,12 @@ export default function FlowApp() {
     [],
   );
 
+  /* 처음 열 때는 옮기지 않는다. 화면이 준비되기 전에 이미 단추로 옮겨 간 키보드
+     사용자의 포커스를 제목이 빼앗아, 그다음 누른 Enter가 아무 일도 하지 않았다. */
+  const focusedStepRef = useRef(step);
   useEffect(() => {
+    if (focusedStepRef.current === step) return;
+    focusedStepRef.current = step;
     const heading = stepHeadingRef.current;
     if (!heading) return;
     /* 렌더가 끝난 뒤에 옮긴다. 같은 프레임에서 부르면 아직 이전 단계의 노드다. */
@@ -1103,13 +1112,12 @@ export default function FlowApp() {
       /* 약속 장소는 좌표만 있으면 도착 시간을 계산할 수 있다. 예전에는
          공식 관광정보(persistable)만 허용해서, 사무실·신축 상가·프랜차이즈
          지점처럼 관광정보에 없는 약속 장소를 아예 지정할 수 없었다.
-         공식 관광정보를 먼저 보여 주고, 아닌 결과는 그렇다고 표시한다. */
+         순서는 서버가 정한 이름 일치 순을 그대로 쓴다. 여기서 공식 관광정보를
+         앞으로 모으면 `서울역`을 찾았을 때 서울역 자리에 `서울역점` 매장들이
+         올라오고 정작 역은 여섯 개 밖으로 밀려난다. 공식 정보가 아닌 결과는
+         목록에서 그렇다고 표시한다. */
       const hits = await lookupPlaces(keyword, "saved_stop");
-      const officialFirst = [
-        ...hits.filter((hit) => hit.retention === "persistable"),
-        ...hits.filter((hit) => hit.retention !== "persistable"),
-      ];
-      setApptHits(officialFirst.slice(0, 6));
+      setApptHits(hits.slice(0, 6));
       const branchInfo = lastBranchQuery.current;
       if (hits.length && branchInfo && !branchInfo.resolved) {
         setApptNote(
@@ -2095,6 +2103,18 @@ export default function FlowApp() {
                 "IEOGA only shows recovery options that protect this appointment and every required condition.",
               )}
             </p>
+            {/* 현재 위치를 찾으면 곧바로 이 단계로 넘어온다. 어디로 잡혔는지 보여
+                주지 않으면 엉뚱한 곳으로 잡혀도 결과가 나올 때까지 모른다. */}
+            {origin && (
+              <p className={styles.originEcho}>
+                <span>
+                  {tr("출발", "From")} · <strong>{origin.label}</strong>
+                </span>
+                <button type="button" onClick={back}>
+                  {tr("바꾸기", "Change")}
+                </button>
+              </p>
+            )}
             {recoveryStale && (
               <p className={styles.staleNotice} role="status">
                 {tr(
@@ -2466,8 +2486,8 @@ export default function FlowApp() {
                 {optionSort === "recommended" && (
                   <p className={styles.sortNote}>
                     {tr(
-                      "추천순은 안전 조건을 통과한 뒤 최소 변경·편안함·지역 발견을 대표하는 안을 먼저 보여줍니다. 카드의 기초 적합도 점수순과는 다를 수 있습니다.",
-                      "Recommended order shows representative options for minimal change, comfort and local discovery after safety checks. It may differ from the Base fit score order.",
+                      "추천순은 약속과 필수 조건을 지키는 곳 가운데 성격이 서로 다른 안을 먼저 보여줍니다.",
+                      "Recommended order starts with options of different kinds, all of which protect your appointment and required conditions.",
                     )}
                   </p>
                 )}

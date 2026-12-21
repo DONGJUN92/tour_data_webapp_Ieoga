@@ -345,6 +345,8 @@ async function expectNoBlockingAccessibilityIssues(
 
 async function reachAppointmentSelection(page: Page) {
   await page.goto("/flow", { waitUntil: "domcontentloaded" });
+  /* 화면 코드가 붙기 전에 누른 키는 사라진다. */
+  await expect(page.locator("html")).toHaveAttribute("data-flow-ready", "true");
   await pressEnter(page.getByRole("button", { name: /비가 와요/ }));
 
   const originSearch = page.getByLabel("또는 지금 있는 곳을 검색");
@@ -430,6 +432,7 @@ test("editing a selected origin invalidates it and blocks the next step", async 
 }) => {
   const state = await mockFlowApis(page, [verifiedOption]);
   await page.goto("/flow", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("html")).toHaveAttribute("data-flow-ready", "true");
   await pressEnter(page.getByRole("button", { name: /비가 와요/ }));
   const originSearch = page.getByLabel("또는 지금 있는 곳을 검색");
   await originSearch.fill("광화문");

@@ -79,16 +79,6 @@
   display: none !important;
 }
 
-.execution-loading {
-  min-height: 160px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  color: var(--muted);
-  font-weight: 800;
-}
-
 .execution-transition-notice {
   width: min(820px, 100%);
   margin: 18px auto -8px;
@@ -3587,8 +3577,10 @@ input:disabled {
   color: var(--ink);
 }
 
+/* 지금 단계는 강조색이다. 경고색(빨강)을 쓰면 "지금 여기"가 "여기가 잘못됐다"로
+   읽힌다. */
 .journey-steps li.is-current::after {
-  background: var(--coral);
+  background: var(--accent);
 }
 
 .journey-steps li.is-complete::after {
@@ -3607,7 +3599,7 @@ input:disabled {
 }
 
 .journey-steps .is-current > b {
-  background: var(--coral);
+  background: var(--accent);
   color: white;
 }
 
@@ -6989,8 +6981,10 @@ body .hero-promise {
 }
 
 /* "이 지역으로" 옆에 서는 두 번째 행동. 주된 행동이 아니므로 채우지 않고 테두리만
-   둔다 — 둘이 같은 무게로 보이면 어느 것이 기본인지 알 수 없다. */
-.manual-picker-course {
+   둔다 — 둘이 같은 무게로 보이면 어느 것이 기본인지 알 수 없다. 앞의
+   `.manual-picker-area-fields button`이 글자를 흰색으로 정하므로 그보다 구체적으로
+   적는다. 클래스 하나로만 적었을 때는 마우스를 올리면 흰 글씨만 남아 사라졌다. */
+.manual-picker-area-fields .manual-picker-course {
   min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--brand, #0e9594);
@@ -7003,11 +6997,11 @@ body .hero-promise {
   white-space: nowrap;
 }
 
-.manual-picker-course:hover:not(:disabled) {
+.manual-picker-area-fields .manual-picker-course:hover:not(:disabled) {
   background: var(--brand-tint, #e7f4f3);
 }
 
-.manual-picker-course:disabled {
+.manual-picker-area-fields .manual-picker-course:disabled {
   border-color: #d7dee6;
   color: #8b949e;
   cursor: not-allowed;
@@ -7116,6 +7110,34 @@ body .hero-promise {
   background: #fbfcfd;
 }
 
+/* 확인하는 동안의 상자는 확인 뒤에 나올 내용의 자리를 미리 잡는다. 두 층을 같은
+   칸에 겹치므로 어느 폭에서든 더 높은 쪽에 맞는다. */
+.plan-branch.is-checking {
+  display: grid;
+}
+
+.plan-branch-layer {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.plan-branch-layer.is-reserving {
+  visibility: hidden;
+}
+
+.plan-branch-reserved {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 800;
+}
+
 .plan-branch-question {
   color: #333d4b;
   font-size: 14px;
@@ -7139,6 +7161,9 @@ body .hero-promise {
 }
 
 .plan-branch-choices a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   padding: 8px 14px;
   border: 1px solid #d7dee6;
   border-radius: 999px;
@@ -7147,6 +7172,31 @@ body .hero-promise {
   font-size: 13px;
   font-weight: 800;
   text-decoration: none;
+}
+
+.plan-branch-choices button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #d7dee6;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #333d4b;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.plan-branch-choices button:hover {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.plan-branch-choices a.is-primary,
+.plan-branch-choices a.is-primary:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .plan-branch-choices a:hover {

@@ -35,7 +35,19 @@ test("경로를 실제 지도 배경 위에 그린다", async () => {
      건너인지 시내인지 알 수 없다. 위기 순간에 필요한 판단은 "이 방향이 내가
      아는 그 방향인가"이므로 배경이 있어야 한다. */
   assert.match(map, /const TILE_URL_TEMPLATE = /);
-  assert.match(map, /<image/);
+  /* 타일은 HTML `<img>`여야 한다. 사이트 전체가 `Referrer-Policy: no-referrer`인데
+     SVG `<image>`에는 이 요청만 예외로 둘 방법이 없다. 그래서 2026-12-21 배포본에서
+     지도 서버가 "Access blocked" 그림을 200으로 돌려줬고, 화면은 성공으로 읽어
+     지도 자리에 차단 안내를 그대로 깔았다. */
+  assert.match(map, /<img\s+key=\{tile\.key\}/);
+  assert.doesNotMatch(map, /<image\s/);
+  assert.match(map, /referrerPolicy=\{TILE_REFERRER_POLICY\}/);
+  /* 사이트 주소만 보낸다. 경로·질의문자열까지 보내는 값도, 아무것도 안 보내는
+     값도 안 된다. */
+  assert.match(
+    map,
+    /const TILE_REFERRER_POLICY = "strict-origin-when-cross-origin";/,
+  );
   assert.match(map, /shape\.tiles\.map\(\(tile\) => \(/);
   /* 타일 출처 표기는 선택이 아니라 이용약관이다. */
   assert.match(map, /const TILE_ATTRIBUTION = /);

@@ -70,22 +70,60 @@ export function ktoServiceKeyConfigured(): boolean {
    spending the recovery budget on nothing. Capping in-flight requests keeps
    each one fast instead. */
 const MAX_CONCURRENT_KTO_REQUESTS = 3;
-let inFlightRequests = 0;
-const waiting: Array<() => void> = [];
 
-async function acquireRequestSlot(): Promise<void> {
-  if (inFlightRequests < MAX_CONCURRENT_KTO_REQUESTS) {
-    inFlightRequests += 1;
-    return;
+/* 자리는 요청끼리 나눠 쓴다(모듈 전역). Workers에서는 그 점이 두 가지를 강제한다.
+
+   (1) **다른 요청이 깨워 주기만 기다리면 안 된다.** 진행 중인 I/O 없이 남의
+       약속(Promise)만 기다리는 요청을 런타임은 멈춘 코드로 보고 끊는다. 실측
+       (2026-12-21): 서로 다른 장소를 10명이 동시에 검색하자 20건 중 14건이
+       "Worker's code had hung" 500이었다. 그래서 기다리는 쪽이 자기 타이머를 하나
+       걸어 둔다. 자리가 나면 바로 깨고, 깨워 줄 요청이 사라져도 스스로 다시 본다.
+   (2) **돌려받는다고 믿으면 안 된다.** 여행자가 화면을 닫아 요청이 취소되면
+       `finally`가 실행되지 않을 수 있다. 숫자로 세면 그 자리는 영영 사라지고,
+       세 번이면 아무도 공사 데이터를 받지 못한다. 자리마다 만료 시각을 둔다. */
+const SLOT_POLL_MS = 50;
+const SLOT_LEASE_GRACE_MS = 2_000;
+const slotLeases = new Map<symbol, number>();
+const slotWaiters: Array<() => void> = [];
+
+function takeSlot(leaseMs: number): symbol | undefined {
+  const now = Date.now();
+  for (const [lease, expiresAt] of slotLeases) {
+    if (expiresAt <= now) slotLeases.delete(lease);
   }
-  await new Promise<void>((resolve) => waiting.push(resolve));
-  inFlightRequests += 1;
+  if (slotLeases.size >= MAX_CONCURRENT_KTO_REQUESTS) return undefined;
+  const lease = Symbol("kto-request-slot");
+  slotLeases.set(lease, now + leaseMs);
+  return lease;
 }
 
-function releaseRequestSlot(): void {
-  inFlightRequests -= 1;
-  const next = waiting.shift();
-  if (next) next();
+/* 호출자가 이미 포기했으면 자리 없이 돌아간다. 이어지는 fetch가 같은 신호로 곧바로
+   끝나므로 상한을 넘겨 호출하는 일은 없다. */
+async function acquireRequestSlot(
+  leaseMs: number,
+  signal?: AbortSignal,
+): Promise<symbol | undefined> {
+  for (;;) {
+    if (signal?.aborted) return undefined;
+    const lease = takeSlot(leaseMs);
+    if (lease) return lease;
+    await new Promise<void>((resolve) => {
+      const wake = () => {
+        clearTimeout(timer);
+        const index = slotWaiters.indexOf(wake);
+        if (index >= 0) slotWaiters.splice(index, 1);
+        resolve();
+      };
+      const timer = setTimeout(wake, SLOT_POLL_MS);
+      slotWaiters.push(wake);
+    });
+  }
+}
+
+function releaseRequestSlot(lease: symbol | undefined): void {
+  if (!lease) return;
+  slotLeases.delete(lease);
+  slotWaiters.shift()?.();
 }
 
 /* Waits before a retry so a struggling upstream is not hit again instantly.
@@ -287,7 +325,11 @@ export async function callKto(
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     /* The slot is held only for the network call, so a slow response cannot
        block the queue longer than its own timeout. */
-    await acquireRequestSlot();
+    const timeoutMs = options.timeoutMs ?? 8_000;
+    const slot = await acquireRequestSlot(
+      timeoutMs + SLOT_LEASE_GRACE_MS,
+      options.signal,
+    );
     try {
       upstreamCalls += 1;
       const response = await fetch(url, {
@@ -295,9 +337,9 @@ export async function callKto(
         signal: options.signal
           ? AbortSignal.any([
               options.signal,
-              AbortSignal.timeout(options.timeoutMs ?? 8_000),
+              AbortSignal.timeout(timeoutMs),
             ])
-          : AbortSignal.timeout(options.timeoutMs ?? 8_000),
+          : AbortSignal.timeout(timeoutMs),
         cache: "no-store",
       });
       lastStatus = response.status;
@@ -395,7 +437,7 @@ export async function callKto(
          throw — so a slot is never leaked. Backoff runs before this, which
          means a failing upstream also paces the whole client rather than
          letting the next caller hammer it immediately. */
-      releaseRequestSlot();
+      releaseRequestSlot(slot);
     }
   }
 

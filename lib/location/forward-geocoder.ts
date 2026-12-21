@@ -31,23 +31,19 @@ const cache = new Map<
   string,
   { expiresAt: number; value: ForwardGeocodePlace[] }
 >();
-let publicQueue: Promise<void> = Promise.resolve();
 let nextPublicRequestAt = 0;
 
+/* 자기 차례의 시각을 먼저 잡아 두고 그때까지 기다린다. 앞 요청의 약속(Promise)을
+   이어 붙여 줄을 세우면, Workers는 남의 요청만 기다리는 요청을 멈춘 코드로 보고
+   끊는다(`lib/kto/client.ts`의 자리 주석 참고). */
 async function respectPublicLimit(mode: ProviderMode): Promise<void> {
   if (mode !== "public_shared") return;
-  const previous = publicQueue;
-  let release: (() => void) | undefined;
-  publicQueue = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await previous;
-  const waitMs = Math.max(0, nextPublicRequestAt - Date.now());
-  if (waitMs > 0) {
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  const now = Date.now();
+  const turnAt = Math.max(now, nextPublicRequestAt);
+  nextPublicRequestAt = turnAt + 1_050;
+  if (turnAt > now) {
+    await new Promise((resolve) => setTimeout(resolve, turnAt - now));
   }
-  nextPublicRequestAt = Date.now() + 1_050;
-  release?.();
 }
 
 function shortTitle(item: NominatimSearchItem): string {

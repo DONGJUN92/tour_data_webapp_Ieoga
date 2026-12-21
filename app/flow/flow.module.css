@@ -1228,6 +1228,37 @@ a.cta {
   color: #ffffff;
 }
 
+.originEcho {
+  margin: 14px 0 0;
+  padding: 4px 6px 4px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid #d7dee6;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.originEcho strong {
+  color: var(--ink);
+}
+
+.originEcho button {
+  min-height: 44px;
+  padding: 0 12px;
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--brand-deep);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .staleNotice {
   margin: 14px 20px 0;
   padding: 12px 14px;

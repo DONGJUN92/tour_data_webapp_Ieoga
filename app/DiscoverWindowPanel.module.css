@@ -7,6 +7,15 @@
   gap: 20px;
 }
 
+/* 결과 칸은 프로그램으로만 포커스를 받으므로 테두리를 그리지 않는다. */
+.results2 {
+  scroll-margin-top: 16px;
+}
+
+.results2:focus {
+  outline: none;
+}
+
 .form,
 .results2 {
   display: grid;
@@ -339,9 +348,12 @@
   line-height: 1.6;
 }
 
+/* 옆 카드가 더 길어도 내용은 위에서부터 채운다. 늘어난 높이를 줄마다 나눠 가지면
+   같은 항목의 높이가 카드마다 어긋나 나란히 비교할 수 없다. */
 .card,
 .cardUnverified {
   display: grid;
+  align-content: start;
   gap: 12px;
   padding: 18px;
   border-radius: var(--r-card);
@@ -444,6 +456,14 @@
   font-size: 0.92rem;
 }
 
+/* 값에 붙는 설명은 두 칸을 모두 쓰는 별도 줄에 둔다. */
+.timelineNote {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
 .fitGood,
 .fitTight {
   margin: 0;
@@ -528,6 +548,21 @@
 }
 
 .rejected,
+.searchNotes summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.searchNotes[open] {
+  display: grid;
+  gap: 8px;
+}
+
 .warning {
   margin: 0;
   color: var(--muted);
@@ -566,6 +601,12 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
+}
+
+/* 거리 뒤에 사유가 그대로 이어지면 "2.9km다녀오면"으로 붙어 읽힌다. */
+.reasonLine {
+  display: block;
+  margin-top: 2px;
 }
 
 .rejectionPanel li b {

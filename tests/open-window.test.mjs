@@ -53,6 +53,7 @@ function nearbyItems() {
 }
 
 function installFetch({ legSecondsByCandidate, routePaths }) {
+  const nearContentTypeId = legSecondsByCandidate.nearContentTypeId;
   const originalFetch = globalThis.fetch;
   let availabilityRequestCount = 0;
   globalThis.fetch = async (input) => {
@@ -124,7 +125,11 @@ function installFetch({ legSecondsByCandidate, routePaths }) {
     ) ?? [];
     let items = [];
     if (service === "KorService2" && operation === "locationBasedList2") {
-      items = nearbyItems();
+      items = nearbyItems().map((item) =>
+        nearContentTypeId && item.contentid === "near-1"
+          ? { ...item, contenttypeid: nearContentTypeId }
+          : item,
+      );
     } else if (service === "KorService2" && operation === "detailIntro2") {
       availabilityRequestCount += 1;
       const availabilityMode =
@@ -153,6 +158,17 @@ function installFetch({ legSecondsByCandidate, routePaths }) {
                   infocenter: "02-000-0000",
                 },
               ];
+      if (
+        legSecondsByCandidate.nearHoursText &&
+        url.searchParams.get("contentId") === "near-1"
+      ) {
+        items = [
+          {
+            usetimeculture: legSecondsByCandidate.nearHoursText,
+            infocenter: "02-000-0000",
+          },
+        ];
+      }
     }
     return Response.json(ktoEnvelope(items));
   };
@@ -268,6 +284,61 @@ test("빈 시간 추천은 일정 없이 실행되고 창 안에 들어가는 �
       );
     },
   );
+});
+
+test("문을 연 것이 확인된 곳을 확인하지 못한 곳보다 먼저 추천한다", async () => {
+  /* 더 가깝지만 운영시간을 대조할 수 없는 곳이 첫 추천이었다. 빼지는 않는다. */
+  const titlesFor = (nearHoursText) =>
+    withMockedEnvironment(
+      { near: [600], far: [900], nearHoursText },
+      async () => {
+        const { recoverTrip } = await import("../lib/recovery/engine.ts");
+        const result = await recoverTrip(
+          openWindowRequest({
+            openWindow: {
+              availableUntil: new Date(
+                Date.now() + 180 * 60_000,
+              ).toISOString(),
+              plannedStayMinutes: 60,
+            },
+          }),
+          `open-window-order-${Boolean(nearHoursText)}`,
+        );
+        return result.options.map((option) => option.title);
+      },
+    );
+  assert.deepEqual(await titlesFor(undefined), ["가까운 문화관", "먼 전시관"]);
+  assert.deepEqual(await titlesFor("프로그램 별로 상이함"), [
+    "먼 전시관",
+    "가까운 문화관",
+  ]);
+});
+
+test("여러 지점을 잇는 추천코스는 빈 시간에 갈 한 곳으로 내놓지 않는다", async () => {
+  /* 같은 후보를 관광지로 주면 나오고 추천코스(25)로 주면 나오지 않아야 한다. 화면의
+     분류 고르기에서만 빼 두었을 때는 분류를 고르지 않은 여행자에게 7시간짜리
+     코스가 계속 나왔다. */
+  const titlesFor = (nearContentTypeId) =>
+    withMockedEnvironment(
+      { near: [600], far: [3_000], nearContentTypeId },
+      async () => {
+        const { recoverTrip } = await import("../lib/recovery/engine.ts");
+        const result = await recoverTrip(
+          openWindowRequest({
+            openWindow: {
+              availableUntil: new Date(
+                Date.now() + 105 * 60_000,
+              ).toISOString(),
+              plannedStayMinutes: 60,
+            },
+          }),
+          `open-window-course-${nearContentTypeId}`,
+        );
+        return result.options.map((option) => option.title);
+      },
+    );
+  assert.ok((await titlesFor("14")).includes("가까운 문화관"));
+  assert.ok(!(await titlesFor("25")).includes("가까운 문화관"));
 });
 
 test("미래 출발은 대기시간을 제외하고 그 시각부터 경로·체류·복귀를 계산한다", async () => {

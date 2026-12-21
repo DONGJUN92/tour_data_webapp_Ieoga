@@ -362,6 +362,53 @@ function placeFacts(item: KtoItem, operatingHours: string): PlaceFacts {
   return facts;
 }
 
+/* 외부 방문객이 들어갈 수 있는가.
+ *
+ * 공사 원문은 이 조건을 별도 필드가 아니라 운영시간 문장 뒤에 덧붙인다. 배포본에서
+ * 실제로 벌어진 일이다 — 대학 노천극장의 운영시간이 `상시 개방 ※ 내부 인원들만 이용
+ * 가능`인데 앞의 `상시 개방`만 읽고 "운영 확인"으로 판정해, 여행자가 들어갈 수 없는
+ * 곳이 1순위 추천이 됐다.
+ *
+ * 세 가지로 나눈다.
+ *   not_admitted — 곳 전체가 외부인에게 닫혀 있고 조건도 붙지 않았다. 추천하지 않는다.
+ *   conditional  — 요일·시간·예약에 따라 달라진다. 열려 있다고도 닫혀 있다고도
+ *                  단정하지 않고, 원문을 보여 주며 확인을 받는다.
+ *   undefined    — 제한이 없거나, 층·주차장처럼 일부 공간에만 걸린 제한이다. 나머지
+ *                  공간은 방문할 수 있으므로 운영 판정을 바꾸지 않는다. */
+const INSIDERS =
+  "(?:내부\\s*(?:인원|인|관계자)|관계자|교직원|재학생|학생|임직원|직원|구성원|입주민|회원|투숙객|숙박객)";
+const INSIDERS_ONLY = new RegExp(
+  `${INSIDERS}(?:들)?\\s*(?:(?:만|에\\s*한(?:해서?|하여|정하여|정))[^,]{0,10}?(?:이용|입장|출입|관람|개방|사용|방문)(?!.{0,8}(?:할인|무료|유료|요금))|전용(?=\\s*(?:시설|공간|장소|이용|[)\\].]|$)))`,
+  "u",
+);
+const OUTSIDERS_BARRED =
+  /(?:외부인|일반인|일반\s*(?:방문객|관람객|관광객))[^,]{0,6}?(?:출입|이용|입장|관람|방문)[^,]{0,6}?(?:(?:불가|금지|제한|통제)(?!\s*없)|할\s*수\s*없)/u;
+/* 곳 전체가 아니라 한 부분에 걸린 제한. */
+const PARTIAL_SCOPE =
+  /(층|일부|구역|주차|차량|객실|수영장|라운지|사우나|헬스|피트니스|열람실|강의실|연구실|연구동|기숙사|사무실|화장실|승강기|엘리베이터)/u;
+/* 때나 절차에 따라 달라지는 제한. */
+const CONDITIONAL_SCOPE =
+  /(평일|주말|공휴일|요일|방학|학기|기간|시간|이후|이전|까지|예약|신청|단체|야간|심야|행사|공연|\d\s*시|\d{1,2}:\d{2})/u;
+
+export function visitorAccess(
+  item: KtoItem,
+): "not_admitted" | "conditional" | undefined {
+  const clauses = [
+    text(item, [...OPERATING_HOURS_FIELDS]),
+    text(item, [...REST_DATE_FIELDS]),
+  ]
+    .join("\n")
+    .split(/[※·•\n;/]+/u);
+  let conditional = false;
+  for (const clause of clauses) {
+    if (!INSIDERS_ONLY.test(clause) && !OUTSIDERS_BARRED.test(clause)) continue;
+    if (PARTIAL_SCOPE.test(clause)) continue;
+    if (!CONDITIONAL_SCOPE.test(clause)) return "not_admitted";
+    conditional = true;
+  }
+  return conditional ? "conditional" : undefined;
+}
+
 function isRestDay(restDate: string, now = new Date()): boolean {
   if (!restDate) return false;
   const currentDay = DAY_NAMES[koreaDate(now).getDay()];
@@ -422,12 +469,30 @@ export function evaluateAvailabilityItem(
     };
   }
 
+  const access = visitorAccess(item);
+  if (access === "not_admitted") {
+    return {
+      status: "confirmed_closed",
+      operatingHours: operatingHours || undefined,
+      restDate: restDate || undefined,
+      contact: contact || undefined,
+      placeFacts: facts,
+      checkedAt,
+      note: ["외부 방문객은 이용할 수 없습니다.", hoursLine(operatingHours, restDate)]
+        .filter(Boolean)
+        .join(" "),
+      noteEn: `Not open to outside visitors according to the official record (${operatingHours || restDate}).`,
+      audit,
+    };
+  }
+
   /* "상시 개방" is itself structured operating evidence, not an ambiguous
      prose field. When the same official record has no closing-day rule (or
      explicitly says year-round), the entire proposed stay is confirmed open.
      A non-empty closing rule still goes through the conservative parser
      below; we do not let an always-open hours label erase a holiday. */
   if (
+    access === undefined &&
     ALWAYS_OPEN.test(operatingHours) &&
     (!restDate || /연중\s*무휴/u.test(restDate))
   ) {
@@ -479,7 +544,7 @@ export function evaluateAvailabilityItem(
     const breakOverlap = breakRanges.some((range) =>
       overlaps(range, visitStartMinutes, visitEndMinutes),
     );
-    if (everyRangeCovers && !breakOverlap) {
+    if (everyRangeCovers && !breakOverlap && access === undefined) {
       return {
         status: "confirmed_open",
         operatingHours,

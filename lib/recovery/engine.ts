@@ -10,10 +10,14 @@ import {
   getRelatedTourism,
   normalizeAnalysisCodes,
 } from "@/lib/kto/adapters";
-import { ktoTourismCategory } from "@/lib/kto/category";
+import {
+  ktoTourismCategory,
+  NON_ALTERNATIVE_CONTENT_TYPE_IDS,
+} from "@/lib/kto/category";
 import { getRuntimeSecret } from "@/lib/runtime-env";
 import {
   closedForWholeDate,
+  visitorAccess,
   eventRunsOnDate,
   koreaCompactDateString,
   evaluateAvailabilityItem,
@@ -71,6 +75,12 @@ import { withParticle } from "@/lib/text/korean";
 import { strictFiniteNumber } from "@/lib/validation/numbers";
 import type { RecoveryRequest } from "./schema";
 import { recoveryReferenceTime } from "./reference-time";
+import {
+  closestLabel,
+  spareTimeLabel,
+  travelBurdenLabel,
+  type LabelMetrics,
+} from "./strategy-labels";
 import type {
   EvidenceGap,
   AccessibilityEvidence,
@@ -977,6 +987,31 @@ function operatingStatusRejection(params: {
     changedNodeCount: params.changedNodeCount,
     verificationDepth: "route_verified",
   };
+}
+
+/* 몇 시에 도착하든 갈 수 없는 곳인가. 경로를 조회하기 전에 판정한다.
+
+   외부인이 들어갈 수 없는 곳을 휴무와 나눠 적는다. "휴무"라고 적으면 여행자는
+   다른 날에 가면 된다고 읽지만, 이런 곳은 어느 날에 가도 문 앞에서 돌아선다. */
+function unavailableAllDay(
+  item: KtoItem,
+  visitDate: Date,
+): Pick<RejectedCandidate, "reasonCode" | "reason"> | undefined {
+  if (visitorAccess(item) === "not_admitted") {
+    return {
+      reasonCode: "VISITORS_NOT_ADMITTED",
+      reason:
+        "공식 운영정보에 내부 인원만 이용할 수 있다고 적혀 있어 제외했습니다.",
+    };
+  }
+  if (closedForWholeDate(item, visitDate)) {
+    return {
+      reasonCode: "OFFICIALLY_CLOSED",
+      reason:
+        "공식 운영정보상 그날은 휴무이거나 행사 기간이 아니어서 제외했습니다.",
+    };
+  }
+  return undefined;
 }
 
 /* 집중률 예측의 오늘 값과, 그 값이 **그 장소 자신의 최근 분포에서 어디인지.**
@@ -2603,13 +2638,12 @@ async function enrichForContinuity(params: {
         sourceModifiedAt: snapshot.sourceModifiedAt,
       };
       sourceLedger.push(availabilitySource.audit);
-      if (closedForWholeDate(snapshot.item, context.occurredAt)) {
+      const unavailable = unavailableAllDay(snapshot.item, context.occurredAt);
+      if (unavailable) {
         rejected.push({
           contentId: candidate.contentId,
           title: candidate.title,
-          reasonCode: "OFFICIALLY_CLOSED",
-          reason:
-            "공식 운영정보상 그날은 휴무이거나 행사 기간이 아니어서 제외했습니다.",
+          ...unavailable,
           distanceMeters: candidate.distanceMeters,
           changedNodeCount: context.changeKind === "insert" ? 0 : 1,
           verificationDepth: "pre_filter",
@@ -2638,15 +2672,15 @@ async function enrichForContinuity(params: {
           item: availabilitySource.item,
         });
         sourceLedger.push(availabilitySource.audit);
-        if (
-          closedForWholeDate(availabilitySource.item, context.occurredAt)
-        ) {
+        const unavailable = unavailableAllDay(
+          availabilitySource.item,
+          context.occurredAt,
+        );
+        if (unavailable) {
           rejected.push({
             contentId: candidate.contentId,
             title: candidate.title,
-            reasonCode: "OFFICIALLY_CLOSED",
-            reason:
-              "공식 운영정보상 그날은 휴무이거나 행사 기간이 아니어서 제외했습니다.",
+            ...unavailable,
             distanceMeters: candidate.distanceMeters,
             changedNodeCount: context.changeKind === "insert" ? 0 : 1,
             verificationDepth: "pre_filter",
@@ -3922,6 +3956,16 @@ function pickOptions(
       ? candidate.routeEvidence.durationMinutes
       : candidate.estimatedTravelMinutes;
 
+  /* 이름표가 비교하는 값. 카드에 적히는 숫자와 같은 출처를 쓴다. */
+  const labelMetrics = (candidate: WorkingCandidate): LabelMetrics => ({
+    legMinutes: candidate.estimatedTravelMinutes,
+    distanceMeters: candidate.distanceMeters,
+    totalMinutes: travelMinutes(candidate),
+    bufferMinutes:
+      candidate.scheduleDiff.nextFixedAppointment?.arrivalBufferMinutes,
+  });
+  const poolMetrics = pool.map(labelMetrics);
+
   addFirstUnused(
     [...pool].sort((a, b) => {
       const changed =
@@ -3930,9 +3974,12 @@ function pickOptions(
       return travelMinutes(a) - travelMinutes(b) || b.baseScore - a.baseScore;
     }),
     "minimum_change",
-    input.itinerary
-      ? { ko: "예약을 지키는 가장 가까운 곳", en: "Closest place that keeps your booking" }
-      : { ko: "조회 기준 시각에 갈 수 있는 가장 가까운 곳", en: "Closest place you can reach at the selected time" },
+    (candidate) =>
+      closestLabel(
+        labelMetrics(candidate),
+        poolMetrics,
+        Boolean(input.itinerary),
+      ),
   );
 
   /* 두 번째 카드는 상황별로 사용자가 실제로 궁금해하는 축을 쓴다. */
@@ -3985,18 +4032,19 @@ function pickOptions(
       /* 접근성이 확인되지 않은 후보에 "조건이 가장 잘 맞는 곳"이라고 붙이면,
          같은 카드 안의 "요청한 조건을 확인하지 못했습니다"와 정면으로 모순된다.
          확인된 경우에만 그렇게 말한다. */
-      (candidate) =>
-        input.audience === "general"
-          ? { ko: "이동 부담이 가장 적은 곳", en: "Least walking and transfers" }
-          : candidate.accessibility.status === "verified"
-            ? {
-                ko: "이동 편의 조건이 확인된 곳",
-                en: "Mobility need confirmed by official data",
-              }
-            : {
-                ko: "이동 부담이 가장 적은 곳 (편의 조건 미확인)",
-                en: "Least travel burden (mobility need unconfirmed)",
-              },
+      (candidate) => {
+        const burden = travelBurdenLabel(labelMetrics(candidate), poolMetrics);
+        if (input.audience === "general") return burden;
+        return candidate.accessibility.status === "verified"
+          ? {
+              ko: "이동 편의 조건이 확인된 곳",
+              en: "Mobility need confirmed by official data",
+            }
+          : {
+              ko: `${burden.ko} (편의 조건 미확인)`,
+              en: `${burden.en} (mobility need unconfirmed)`,
+            };
+      },
     );
   }
 
@@ -4025,7 +4073,7 @@ function pickOptions(
         return bBuffer - aBuffer || b.baseScore - a.baseScore;
       }),
       "local_discovery",
-      { ko: "약속까지 여유가 가장 많은 곳", en: "Most spare time before your booking" },
+      (candidate) => spareTimeLabel(labelMetrics(candidate), poolMetrics),
     );
   }
 
@@ -4082,6 +4130,16 @@ function pickOptions(
       label: { ko: "근처의 다른 선택지", en: "Another nearby choice" },
     });
   }
+
+  /* 문을 연 것이 확인된 곳을 먼저 둔다. 확인하지 못한 곳도 빼지 않고 같은 카드로
+     보여 주지만, 첫 추천이 "운영시간 프로그램별로 상이함"인 연구원이고 그 아래에
+     열려 있는 곳이 일곱 곳 있는 순서(2026-12-21 실측)는 여행자가 원하는 답이
+     아니다. 정렬이 안정적이므로 각 무리 안의 순서와 이름표는 그대로다. */
+  const opennessRank = (candidate: WorkingCandidate) =>
+    candidate.availability.status === "confirmed_open" ? 0 : 1;
+  selected.sort(
+    (a, b) => opennessRank(a.candidate) - opennessRank(b.candidate),
+  );
 
   return selected.map(({ candidate, strategy, label }) =>
     toOption(candidate, strategy, label, requestId, input),
@@ -4460,7 +4518,16 @@ export async function recoverTrip(
         );
       } else if (festivalNotRunning || festivalOutOfRange) {
         warnings.push(
-          `조회 기준 날짜에 이 지역에서 열리는 행사를 공식 정보에서 찾지 못했습니다. 기간이 맞지 않는 행사 ${festivalNotRunning}건, 다녀올 수 없는 거리의 행사 ${festivalOutOfRange}건은 후보에 넣지 않았습니다.`,
+          `조회 기준 날짜에 이 지역에서 열리는 행사를 공식 정보에서 찾지 못했습니다. ${[
+            festivalNotRunning
+              ? `기간이 맞지 않는 행사 ${festivalNotRunning}건`
+              : "",
+            festivalOutOfRange
+              ? `다녀올 수 없는 거리의 행사 ${festivalOutOfRange}건`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(", ")}은 후보에 넣지 않았습니다.`,
         );
       }
       /* 집중률 조회에서 겪은 것과 같은 잘림이다 — 가나다순 한 페이지로 자르면
@@ -4904,6 +4971,17 @@ export async function recoverTrip(
           ? "문제가 생긴 원래 장소와 같은 장소이므로 대체 일정에서 제외했습니다."
           : "이미 가려고 하는 다음 장소와 같은 곳이므로 제외했습니다.",
       });
+      continue;
+    }
+
+    /* 추천코스는 여러 지점을 잇는 경로라 "지금 대신 갈 한 곳"이 될 수 없다. 화면의
+       분류 고르기에서만 빼 두었더니, 분류를 고르지 않은 여행자에게는 7시간짜리
+       코스가 30분 대안으로 계속 나왔다. 후보로 삼기 전에 여기서 뺀다. 조건을 못
+       맞춘 것이 아니므로 탈락으로 세지 않는다. */
+    if (
+      NON_ALTERNATIVE_CONTENT_TYPE_IDS.has(contentTypeId) &&
+      !selectedCategories?.has("COURSE")
+    ) {
       continue;
     }
 

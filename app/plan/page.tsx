@@ -9,5 +9,9 @@ export const metadata: Metadata = {
 };
 
 export default function PlanPage() {
-  return <PlanWizard />;
+  return (
+    <main id="main-content" tabIndex={-1}>
+      <PlanWizard />
+    </main>
+  );
 }

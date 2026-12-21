@@ -171,6 +171,8 @@ function formatCheckedAt(value?: string): string {
 function reasonLabel(reasonCode: string): string {
   const labels: Record<string, string> = {
     OFFICIALLY_CLOSED: "그 시간에 문을 연 곳이 없음",
+    EVENT_NOT_RUNNING: "그날 열리는 행사가 없음",
+    VISITORS_NOT_ADMITTED: "외부 방문객이 이용할 수 없는 시설",
     OPERATING_STATUS_UNVERIFIABLE: "공식 운영시간을 대조할 수 없음",
     ACCESSIBILITY_UNVERIFIED: "무장애 정보가 등록되지 않음",
     INDOOR_UNVERIFIED: "실내 이용 가능 여부를 확인할 수 없음",

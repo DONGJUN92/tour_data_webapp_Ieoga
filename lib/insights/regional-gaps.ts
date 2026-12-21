@@ -126,6 +126,12 @@ const GAP_ACTIONS: Record<string, { action: string; verification: string }> = {
     verification:
       "기간이 갱신되면 같은 날짜 요청에서 이 사유의 탈락 수가 줄고 행사 후보가 늘어납니다.",
   },
+  VISITORS_NOT_ADMITTED: {
+    action:
+      "내부 인원만 이용할 수 있는 시설이 관광정보로 등록되어 있습니다. 방문객이 들어갈 수 있는 구역과 시간을 나눠 적거나, 방문 대상이 아니면 등록을 정리해 주세요.",
+    verification:
+      "개방 조건이 갱신되면 같은 지역 요청에서 이 사유의 탈락 수가 줄어듭니다.",
+  },
   OFFICIALLY_CLOSED: {
     action:
       "이 시간대에 문을 여는 관광 콘텐츠가 부족합니다. 야간·연중무휴 운영 콘텐츠를 발굴하거나, 실제로는 운영 중인데 공식 운영시간이 등록되지 않은 곳을 확인해 주세요.",

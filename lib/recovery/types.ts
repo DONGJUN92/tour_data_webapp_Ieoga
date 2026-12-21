@@ -430,6 +430,9 @@ export type RejectionReasonCode =
      휴무와 구별한다 — 작년에 끝난 축제를 "휴무"라고 적으면 여행자는 다른 날
      가면 된다고 읽는다. */
   | "EVENT_NOT_RUNNING"
+  /* 공식 운영정보가 외부 방문객을 받지 않는다고 적은 곳(예: "상시 개방 ※ 내부
+     인원들만 이용 가능"). 휴무와 구별한다 — 다른 날에 가도 들어갈 수 없다. */
+  | "VISITORS_NOT_ADMITTED"
   /* The official endpoint responded, but did not contain enough structured
      operating data to prove the whole proposed stay is open. */
   | "OPERATING_STATUS_UNCONFIRMED"

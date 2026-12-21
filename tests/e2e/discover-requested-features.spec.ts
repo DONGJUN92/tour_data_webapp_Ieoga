@@ -193,7 +193,7 @@ test("free-time discovery supports location reselection, future departure and co
   await page.getByRole("radio", { name: /날짜·시각 선택/ }).click();
   await page.getByRole("button", { name: "1시간 뒤", exact: true }).click();
   await page.getByRole("radio", { name: "4시간", exact: true }).click();
-  await page.getByRole("radio", { name: "0시간 30분", exact: true }).click();
+  await page.getByRole("radio", { name: "30분", exact: true }).click();
   await page
     .getByRole("button", { name: "선택한 시간에 다녀올 수 있는 곳 찾기" })
     .click();

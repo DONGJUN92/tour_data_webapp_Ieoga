@@ -12,8 +12,14 @@
  *
  * 그래서 웹 메르카토르로 투영을 바꾸고 표준 타일을 배경에 깐다. 외부 지도
  * 라이브러리는 여전히 쓰지 않는다 — 타일 좌표 계산은 몇 줄이고, 라이브러리를
- * 넣으면 번들과 CSP가 함께 늘어난다. 타일은 `<image>`로 SVG 안에 놓아 경로·핀과
- * 같은 좌표계를 쓰므로 어긋날 수 없다.
+ * 넣으면 번들과 CSP가 함께 늘어난다.
+ *
+ * 타일은 SVG `<image>`가 아니라 SVG 아래에 깐 HTML `<img>`다. 표준 OSM 타일
+ * 서버는 어느 사이트가 쓰는지 밝히는 Referer를 요구하고, 없으면 "Access blocked"
+ * 그림을 **HTTP 200으로** 돌려준다. 이 사이트는 전역으로 `Referrer-Policy:
+ * no-referrer`를 쓰므로 타일 요청에만 예외를 둬야 하는데, `referrerPolicy`
+ * 속성은 `<img>`에만 있고 SVG `<image>`에는 없다. 위치는 같은 투영에서 나온 값을
+ * 비율로 적으므로 경로·핀과 어긋나지 않는다.
  *
  * 타일 제공자는 환경변수로 바꿀 수 있게 두고 출처를 화면에 표기한다. 표기는
  * 선택이 아니라 이용약관이다. */
@@ -55,6 +61,10 @@ const MODE_STROKE: Record<NonNullable<Props["mode"]>, string> = {
    있도록 주소와 출처 문구를 함께 상수로 둔다 — 출처 표기는 이용약관이다. */
 const TILE_URL_TEMPLATE = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const TILE_ATTRIBUTION = "지도 © OpenStreetMap 기여자";
+/* 타일 요청에 싣는 것은 사이트 주소(origin)뿐이다. 경로·질의문자열은 다른 출처로
+   나가지 않으므로 여행자의 화면 상태나 공유 링크는 드러나지 않는다. 이 값을
+   `no-referrer`로 되돌리면 지도 자리에 차단 안내 그림이 깔린다. */
+const TILE_REFERRER_POLICY = "strict-origin-when-cross-origin";
 const TILE_SIZE = 256;
 const MAX_ZOOM = 17;
 const MIN_ZOOM = 3;
@@ -71,6 +81,9 @@ function worldY(latitude: number, zoom: number): number {
   const merc = Math.log(Math.tan(radians) + 1 / Math.cos(radians));
   return (0.5 - merc / (2 * Math.PI)) * TILE_SIZE * 2 ** zoom;
 }
+
+/* 그림틀 안에서의 비율. SVG가 폭에 맞춰 늘고 줄 때 타일도 같은 비율로 따라간다. */
+const percent = (value: number, total: number) => `${(value / total) * 100}%`;
 
 function project(points: RoutePoint[]) {
   const latitudes = points.map((point) => point.latitude);
@@ -188,54 +201,67 @@ export function RouteMap({
 
   return (
     <figure className={styles.wrap}>
-      <svg
-        viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
-        className={styles.canvas}
-        role="img"
-        aria-label={summary}
-        preserveAspectRatio="xMidYMid meet"
-      >
-        {/* 지도 타일. 경로·핀과 같은 좌표계로 놓았으므로 어긋날 수 없다.
+      <div className={styles.canvas}>
+        {/* 지도 타일. 경로·핀과 같은 투영에서 나온 자리라 어긋날 수 없다.
             타일이 늦게 오거나 실패해도 아래 경로는 그대로 보인다 — 배경이
             없어도 판단을 못 하게 되는 것보다 낫다. */}
-        {shape.tiles.map((tile) => (
-          <image
-            key={tile.key}
-            href={tile.href}
-            x={tile.x}
-            y={tile.y}
-            width={TILE_SIZE}
-            height={TILE_SIZE}
-            /* 배경이 너무 선명하면 경로선이 묻힌다. 살짝 눌러 경로를 앞세운다. */
-            opacity="0.82"
-            preserveAspectRatio="none"
-          />
-        ))}
-
-        {shape.path && (
-          <>
-            {/* 밑선을 굵게 깔아 격자 위에서도 경로가 끊겨 보이지 않게 한다. */}
-            <path d={shape.path} className={styles.routeHalo} />
-            <path
-              d={shape.path}
-              className={styles.route}
-              strokeDasharray={MODE_STROKE[mode] || undefined}
+        <div className={styles.tiles} aria-hidden="true">
+          {shape.tiles.map((tile) => (
+            /* eslint-disable-next-line @next/next/no-img-element --
+               타일은 지도 서버가 이미 크기를 맞춰 주는 256px 조각이다. 최적화
+               프록시를 거치면 우리 워커가 지도 전체를 중계하게 된다. */
+            <img
+              key={tile.key}
+              src={tile.href}
+              alt=""
+              decoding="async"
+              draggable={false}
+              referrerPolicy={TILE_REFERRER_POLICY}
+              /* 실패한 조각은 깨진 그림 표시 대신 빈 바탕으로 둔다. */
+              onError={(event) => {
+                event.currentTarget.style.visibility = "hidden";
+              }}
+              style={{
+                left: percent(tile.x, VIEW_WIDTH),
+                top: percent(tile.y, VIEW_HEIGHT),
+                width: percent(TILE_SIZE, VIEW_WIDTH),
+                height: percent(TILE_SIZE, VIEW_HEIGHT),
+              }}
             />
-          </>
-        )}
+          ))}
+        </div>
+        <svg
+          viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
+          className={styles.overlay}
+          role="img"
+          aria-label={summary}
+          preserveAspectRatio="xMidYMid meet"
+        >
+          {shape.path && (
+            <>
+              {/* 밑선을 굵게 깔아 격자 위에서도 경로가 끊겨 보이지 않게 한다. */}
+              <path d={shape.path} className={styles.routeHalo} />
+              <path
+                d={shape.path}
+                className={styles.route}
+                strokeDasharray={MODE_STROKE[mode] || undefined}
+              />
+            </>
+          )}
 
-        {shape.pins.map((pin, index) => (
-          <g
-            key={`${pin.kind}-${index}`}
-            transform={`translate(${pin.screen.x.toFixed(1)} ${pin.screen.y.toFixed(1)})`}
-          >
-            <circle r={pin.kind === "waypoint" ? 5 : 8} className={styles[pin.kind]} />
-            {pin.kind !== "waypoint" && (
-              <circle r={3} className={styles.pinCore} />
-            )}
-          </g>
-        ))}
-      </svg>
+          {shape.pins.map((pin, index) => (
+            <g
+              key={`${pin.kind}-${index}`}
+              transform={`translate(${pin.screen.x.toFixed(1)} ${pin.screen.y.toFixed(1)})`}
+            >
+              <circle r={pin.kind === "waypoint" ? 5 : 8} className={styles[pin.kind]} />
+              {pin.kind !== "waypoint" && (
+                <circle r={3} className={styles.pinCore} />
+              )}
+            </g>
+          ))}
+        </svg>
+      </div>
 
       <figcaption className={styles.caption}>
         <ol className={styles.legend}>

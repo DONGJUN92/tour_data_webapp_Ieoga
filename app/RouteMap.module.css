@@ -1,5 +1,5 @@
-/* 경로 개요. 타일 지도가 아니라 좌표열을 그대로 이은 선이므로, 지도처럼 보이는
-   장식(축척 바·방위표)을 두지 않는다. 없는 정보를 주장하지 않기 위한 것이다. */
+/* 경로 개요. 지도 타일을 바닥에 깔고 그 위에 제공자가 준 좌표열을 이은 선을
+   겹친다. 축척 바·방위표는 두지 않는다. 없는 정보를 주장하지 않기 위한 것이다. */
 
 .wrap {
   display: grid;
@@ -7,17 +7,40 @@
   margin: 0;
 }
 
+/* `RouteMap.tsx`의 VIEW_WIDTH × VIEW_HEIGHT와 같은 비율이어야 한다. 다르면 비율로
+   놓은 타일과 SVG 경로가 어긋난다. */
 .canvas {
+  position: relative;
   width: 100%;
-  height: auto;
+  aspect-ratio: 640 / 360;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--r-control);
   background: var(--paper);
   color: var(--ink-soft);
 }
 
-.grid {
-  color: var(--ink-soft);
+/* 배경이 너무 선명하면 경로선이 묻힌다. 살짝 눌러 경로를 앞세운다. */
+.tiles {
+  position: absolute;
+  inset: 0;
+  opacity: 0.82;
+  pointer-events: none;
+  user-select: none;
+}
+
+.tiles img {
+  position: absolute;
+  display: block;
+  max-width: none;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 /* 격자 위에서 경로가 끊겨 보이지 않도록 밑선을 깔고 그 위에 본선을 얹는다. */
